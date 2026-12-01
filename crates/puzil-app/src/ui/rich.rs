@@ -13,7 +13,7 @@
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui_kit::*;
-use puzil_math::{Engine, Key};
+use acorn_math::{Engine, Key};
 use puzil_render::ast::{Inline, MentionKind, Style};
 
 use crate::theme::Theme;
@@ -561,13 +561,6 @@ impl RichText {
 
     pub fn on_badge(mut self, h: Option<BadgeHandler>) -> Self {
         self.on_badge = h;
-        self
-    }
-}
-
-impl IntoElement for RichText {
-    type Element = Self;
-    fn into_element(self) -> Self {
         self
     }
 }

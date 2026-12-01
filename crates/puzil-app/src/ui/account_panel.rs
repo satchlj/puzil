@@ -27,6 +27,7 @@ impl Sidebar {
         let layer = st.layer(&Scope::Server(realm.clone()));
         let eff = st.resolve(Some(&realm));
         let mode_scope = self.quick_scope(layer.mode.is_some(), cx);
+        let locked = eff.palette.sets_mode();
         let online = self.session.read(cx).user_settings.get("presence_enabled").and_then(Value::as_bool);
 
         let label = |text: &str| div().px_1().pt_2().pb_1().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).child(text.to_string());
@@ -50,12 +51,15 @@ impl Sidebar {
                     .when(!selected, |d| d.text_color(t.muted))
                     .child(icons::icon(ic, 13., if selected { t.fg_strong } else { t.icon }))
                     .child(name)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let scope = scope.clone();
-                        settings::handle(cx).update(cx, |s, cx| s.update(&scope, |l| l.mode = Some(m), cx));
-                    }))
+                    .when(!locked, |d| {
+                        d.on_click(cx.listener(move |_, _, _, cx| {
+                            let scope = scope.clone();
+                            settings::handle(cx).update(cx, |s, cx| s.update(&scope, |l| l.mode = Some(m), cx));
+                        }))
+                    })
             }),
-        );
+        )
+        .when(locked, |d| d.opacity(0.45));
         // Same segmented control as the mode switch: Online or Invisible (Zulip presence).
         let presence = online.map(|on| {
             div().flex().flex_row().p_0p5().gap_0p5().rounded(px(6.)).bg(t.input_bg).children(
@@ -104,7 +108,7 @@ impl Sidebar {
             }))
             .when(presence.is_some(), |d| d.child(label("Status")))
             .children(presence)
-            .child(label("Mode"))
+            .child(label(if locked { "Mode (set by Omarchy)" } else { "Mode" }))
             .child(modes)
             .child(div().h(px(1.)).my_2().bg(t.divider))
             .children({

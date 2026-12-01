@@ -8,12 +8,11 @@
 //! `PUZIL_DATA_DIR`, by default the gitignored `reference/data/` for debug builds.
 
 #[macro_use]
+extern crate acorn_app;
 mod platform;
 mod accounts;
 mod bench;
-mod dock;
 mod icons;
-mod instance;
 mod math;
 mod media;
 mod menus;
@@ -21,7 +20,6 @@ mod overlay;
 mod runtime;
 mod servers;
 mod session;
-mod spell;
 mod settings;
 mod theme;
 mod typing;
@@ -63,7 +61,7 @@ impl Root {
         // Remember the window frame (only while windowed: not fullscreen or zoomed).
         cx.observe_window_bounds(window, |_, window, _| {
             if let WindowBounds::Windowed(b) = window.window_bounds() {
-                menus::save_bounds(b);
+                acorn_app::window::save_bounds(b);
             }
         })
         .detach();
@@ -206,7 +204,7 @@ impl Render for Root {
                 }
                 // Launch work nothing in the first frame needs.
                 menus::install(cx);
-                dock::set_icon();
+                acorn_app::dock::set_icon(include_bytes!("../../../assets/icon/puzil-512.png"));
                 // The keyboard layout is looked up lazily (vendored gpui-pre-macos): do it
                 // shortly, in its own turn, rather than on the first keystroke.
                 cx.spawn(async |cx| {
@@ -232,8 +230,8 @@ impl Render for Root {
             .flex_col()
             .bg(t.bg)
             .font_family(ui::rich::UI_FONT)
-            .on_action(|_: &menus::Minimize, window, _| window.minimize_window())
-            .on_action(|_: &menus::Zoom, window, _| window.zoom_window())
+            .on_action(|_: &acorn_app::window::Minimize, window, _| window.minimize_window())
+            .on_action(|_: &acorn_app::window::Zoom, window, _| window.zoom_window())
             .child(content)
             .when(bench::active(), |d| d.child(bench::frame_end_marker()))
     }
@@ -269,6 +267,13 @@ fn init_logging() {
 }
 
 fn main() {
+    acorn_app::init(acorn_app::AppInfo {
+        name: "Puzil",
+        slug: "puzil",
+        env_prefix: "PUZIL",
+        version: env!("CARGO_PKG_VERSION"),
+        dev_data_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/data")),
+    });
     STARTED.get_or_init(std::time::Instant::now);
     // Before any thread or HTTP client exists: benchmark mode turns the network off.
     bench::prepare();
@@ -289,12 +294,12 @@ fn main() {
     }
     let launch_urls: Vec<String> = args.iter().filter(|a| a.starts_with("zulip://")).cloned().collect();
     // Linux delivers scheme URLs as argv of a fresh process: hand them to the running instance.
-    let Some(incoming) = instance::claim_or_forward(&launch_urls) else { return };
+    let Some(incoming) = acorn_app::instance::claim_or_forward(&launch_urls) else { return };
     bench::mark("instance_claimed");
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     tracing::debug!("creating app at {:.0?}", STARTED.get().map(|t| t.elapsed()).unwrap_or_default());
-    let app = gpui_kit::application().with_assets(icons::AppAssets);
+    let app = gpui_kit::application().with_assets(icons::assets());
     // A click on the Dock icon brings the (hidden) window back.
     app.on_reopen(|cx| cx.activate(true));
     {
@@ -305,7 +310,7 @@ fn main() {
             }
         });
     }
-    instance::pump(incoming, tx.clone());
+    acorn_app::instance::pump(incoming, tx.clone());
     for u in launch_urls {
         let _ = tx.send(u);
     }
@@ -323,9 +328,12 @@ fn main() {
         gpui_kit::component::Theme::update(cx, |t| {
             t.cursor_blink = gpui_kit::base::input::CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10));
         });
+        // Omarchy's theme, read before the settings so it can be the default palette; a theme
+        // switch re-resolves the settings, which restyles every window.
+        theme::omarchy::watch(cx, |cx| settings::handle(cx).update(cx, |_, cx| cx.notify()));
         settings::init(cx);
         servers::init(cx);
-        updates::init(cx);
+        updates::init(updates::Config { repo: "satchlj/puzil", release_key: updates::hex32(RELEASE_KEY) }, cx);
         bench::mark("settings");
         {
             let e = settings::effective(cx, None);
@@ -337,17 +345,11 @@ fn main() {
         // Figtree (UI and messages), Unbounded (display) and JetBrains Mono (code), all OFL;
         // Discord's own gg sans, Ginto Nord and gg mono aren't licensed for this.
         cx.text_system()
-            .add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/PuzilAtoms.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/Figtree-Regular.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/Figtree-Medium.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/Figtree-SemiBold.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/Figtree-Bold.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/Figtree-Italic.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/Unbounded-Bold.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
-                Cow::Borrowed(include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf")),
-            ])
+            .add_fonts({
+                let mut f = vec![Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilAtoms.ttf")[..])];
+                f.extend(acorn_theme::fonts());
+                f
+            })
             .expect("bundled fonts");
         bench::mark("fonts");
         cx.bind_keys([
@@ -355,9 +357,8 @@ fn main() {
             KeyBinding::new("ctrl-c", CopySelection, Some("Conversation")),
         ]);
         math::init(cx);
-        ui::edge_keys::bind_keys(cx);
-        ui::spell_field::bind_keys(cx);
-        ui::composer::bind_keys(cx);
+        acorn_kit::init(cx);
+        acorn_spell::init(cx);
         ui::workspace::bind_keys(cx);
         ui::conversation::bind_keys(cx);
         if std::env::var_os("PUZIL_LOG_KEYS").is_some() {
@@ -368,7 +369,7 @@ fn main() {
         menus::init(cx);
         bench::mark("menus");
         // A benchmark always runs at the same size, so runs compare.
-        let saved = if bench::active() { None } else { menus::saved_bounds() };
+        let saved = if bench::active() { None } else { acorn_app::window::saved_bounds() };
         let bounds = saved.unwrap_or_else(|| Bounds::centered(None, size(px(1280.), px(860.)), cx));
         let (_, root) = gpui_kit::open_window(
             WindowOptions {
@@ -383,7 +384,7 @@ fn main() {
             },
             cx,
             |window, cx| {
-                menus::attach(window, cx);
+                acorn_app::window::attach(window, cx);
                 bench::mark("window_created");
                 cx.new(|cx| Root::new(window, cx))
             },
@@ -405,3 +406,7 @@ fn main() {
 }
 
 actions!(puzil, [Quit]);
+
+/// The public half of the key the release workflow signs AppImages with (the private half is
+/// the public repo's `PUZIL_UPDATE_KEY` secret).
+const RELEASE_KEY: &str = "ebd05f0bb7964c1ec985e1a126a2b8daad4723a78db84ca6ede1e3fd8c94f95d";

@@ -17,13 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::theme::Palette;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    System,
-    Light,
-    Dark,
-}
+pub use acorn_theme::Mode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -142,7 +136,9 @@ impl Settings {
             .or_else(|| a.palette.clone())
             .or(env_palette)
             .and_then(|p| Palette::from_name(&p))
-            .unwrap_or(Palette::Neutral);
+            // A saved Omarchy choice counts only while Omarchy's theme is there.
+            .filter(|p| *p != Palette::Omarchy || p.sets_mode())
+            .unwrap_or_else(Palette::default_for_desktop);
         let env_mode = match std::env::var("PUZIL_THEME").as_deref() {
             Ok("dark") => Some(Mode::Dark),
             Ok("light") => Some(Mode::Light),
@@ -190,6 +186,7 @@ impl Settings {
 /// Applies what isn't read on demand: the clock and the motion preference.
 pub fn apply_globals(e: &Effective, cx: &mut App) {
     CLOCK_24H.store(e.clock_24h, Ordering::Relaxed);
+    acorn_spell::set_autocorrect(e.autocorrect);
     match e.motion {
         Motion::Reduced => cx.set_reduce_motion(true),
         Motion::Full => cx.set_reduce_motion(false),

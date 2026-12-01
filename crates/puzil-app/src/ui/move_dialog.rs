@@ -1,6 +1,7 @@
 //! The Move dialog: one dialog for renaming a topic, moving a topic to another channel, and
 //! moving some of a topic's messages (which splits it, or merges them into an existing topic).
 
+use acorn_kit::keys::{FieldDown, FieldEscape, FieldUp};
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -17,7 +18,7 @@ use puzil_zulip::{
 };
 
 use super::{
-    composer::{ComposerDown, ComposerEscape, ComposerUp},
+    
     conversation::Target,
     kit,
 };
@@ -71,7 +72,7 @@ pub struct MoveDialog {
     scope: Scope,
     channel: StreamId,
     topic: Entity<TextareaState>,
-    topic_spell: super::spell_field::Spell,
+    topic_spell: acorn_spell::Spell,
     /// The highlighted topic suggestion, once the arrow keys were used.
     sel: Option<usize>,
     /// The channel list, while open: its filter field.
@@ -134,7 +135,7 @@ impl MoveDialog {
         let channel = to.filter(|_| can_drop).unwrap_or(from.stream_id);
         session.update(cx, |s, cx| s.load_topics(channel, cx));
         let scope = if matches!(mode, MoveMode::Messages(_)) { Scope::One } else { Scope::All };
-        let topic_spell = super::spell_field::Spell::new(&topic, |d: &mut Self| &mut d.topic_spell, &theme, window, cx);
+        let topic_spell = acorn_spell::Spell::new(&topic, |d: &mut Self| &mut d.topic_spell, &theme, window, cx);
         Self {
             session,
             theme,
@@ -503,9 +504,9 @@ impl Render for MoveDialog {
             .shadow_lg()
             .text_color(t.fg)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_action(cx.listener(|this, _: &ComposerUp, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &ComposerDown, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &ComposerEscape, window, cx| {
+            .on_action(cx.listener(|this, _: &FieldUp, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &FieldDown, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &FieldEscape, window, cx| {
                 if this.channels.take().is_some() {
                     this.topic.update(cx, |i, cx| i.focus(window, cx));
                     cx.notify();

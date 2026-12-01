@@ -82,25 +82,8 @@ pub struct Images {
 
 impl EventEmitter<ImagesReady> for Images {}
 
-thread_local! {
-    /// When each image (by allocation) became ready, for fading in only what just arrived.
-    static READY_AT: std::cell::RefCell<HashMap<usize, std::time::Instant>> = std::cell::RefCell::new(HashMap::new());
-}
-
-fn mark_ready(img: &Arc<RenderImage>) {
-    let now = std::time::Instant::now();
-    READY_AT.with(|m| {
-        let mut m = m.borrow_mut();
-        m.retain(|_, t| now.duration_since(*t) < Duration::from_secs(2));
-        m.insert(Arc::as_ptr(img) as usize, now);
-    });
-}
-
-/// Whether `img` finished loading a moment ago (so showing it should fade in; an image
-/// already on screen before, scrolled back into view, should just appear).
-pub fn just_arrived(img: &Arc<RenderImage>) -> bool {
-    READY_AT.with(|m| m.borrow().get(&(Arc::as_ptr(img) as usize)).is_some_and(|t| t.elapsed() < Duration::from_millis(250)))
-}
+use acorn_kit::avatar::mark_ready;
+pub use acorn_kit::avatar::just_arrived;
 
 fn image_bytes(img: &RenderImage) -> usize {
     (0..img.frame_count()).filter_map(|i| img.as_bytes(i)).map(<[u8]>::len).sum()
@@ -201,7 +184,7 @@ impl Images {
         cx.spawn(async move |this, cx| {
             let img = cx
                 .background_spawn(async move {
-                    let mut rgba = puzil_avatar::Style::for_user(key).render_shaped(128, round);
+                    let mut rgba = acorn_avatar::Style::for_user(key).render_shaped(128, round);
                     for px in rgba.chunks_exact_mut(4) {
                         px.swap(0, 2);
                     }
@@ -327,7 +310,7 @@ impl Images {
 }
 
 /// Bytes → BGRA frames no larger than `max` (aspect kept, never enlarged), whether the image
-/// is a generated identicon, and how flat its colours are (see `puzil_avatar::flatness`),
+/// is a generated identicon, and how flat its colours are (see `acorn_avatar::flatness`),
 /// both judged on the original. GIFs keep their animation frames.
 fn decode(bytes: &[u8], max: Option<(u32, u32)>) -> Result<(RenderImage, bool, f32), String> {
     use image::AnimationDecoder;
@@ -353,14 +336,14 @@ fn decode(bytes: &[u8], max: Option<(u32, u32)>) -> Result<(RenderImage, bool, f
         let dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
         for f in dec.into_frames().flatten().take(MAX_FRAMES) {
             if judged.is_none() {
-                judged = Some((puzil_avatar::looks_generated(f.buffer()), puzil_avatar::flatness(f.buffer())));
+                judged = Some((acorn_avatar::looks_generated(f.buffer()), acorn_avatar::flatness(f.buffer())));
             }
             frames.push(shrink(f));
         }
     }
     if frames.is_empty() {
         let img = image::load_from_memory_with_format(bytes, fmt).map_err(|e| e.to_string())?.into_rgba8();
-        judged = Some((puzil_avatar::looks_generated(&img), puzil_avatar::flatness(&img)));
+        judged = Some((acorn_avatar::looks_generated(&img), acorn_avatar::flatness(&img)));
         frames.push(shrink(image::Frame::new(img)));
     }
     let (generated, flat) = match judged {

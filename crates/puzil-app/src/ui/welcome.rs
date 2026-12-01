@@ -96,7 +96,8 @@ impl Render for Welcome {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.set(cx, |l| l.palette = Some(p.name().to_string()))))
         };
-        let cards: Vec<_> = Palette::ALL.iter().map(|p| card(*p, cx).into_any_element()).collect();
+        let cards: Vec<_> = Palette::choices().into_iter().map(|p| card(p, cx).into_any_element()).collect();
+        let locked = eff.palette.sets_mode();
         let modes = div().flex().flex_row().p_0p5().gap_0p5().rounded(px(8.)).bg(t.input_bg).children(
             [("System", Mode::System, "monitor"), ("Light", Mode::Light, "sun"), ("Dark", Mode::Dark, "moon")].into_iter().map(|(name, m, ic)| {
                 let selected = eff.mode == m;
@@ -114,9 +115,10 @@ impl Render for Welcome {
                     .when(!selected, |d| d.text_color(t.muted))
                     .child(icons::icon(ic, 15., if selected { t.fg_strong } else { t.icon }))
                     .child(name)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set(cx, |l| l.mode = Some(m))))
+                    .when(!locked, |d| d.on_click(cx.listener(move |this, _, _, cx| this.set(cx, |l| l.mode = Some(m)))))
             }),
-        );
+        )
+        .when(locked, |d| d.opacity(0.45));
         div()
             .id("welcome")
             .size_full()

@@ -1,6 +1,6 @@
 //! Typesets every formula in a JSONL file of message HTML strings and reports which path
-//! each took. `cargo run --release -p puzil-math --example corpus -- FILE`
-use puzil_math::{MathSource, Typesetter, Via};
+//! each took. `cargo run --release -p puzil-cli --example math_corpus -- FILE`
+use acorn_math::{MathSource, Typesetter, Via};
 use puzil_render::ast::MessageAst;
 
 fn main() {
