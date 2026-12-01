@@ -31,7 +31,7 @@ pub enum BrowserEvent {
 struct Form {
     name: Entity<InputState>,
     description: Entity<TextareaState>,
-    desc_spell: super::spell_field::Spell,
+    desc_spell: acorn_spell::Spell,
     privacy: Privacy,
     folder: Option<i64>,
     folder_menu: Option<Point<Pixels>>,
@@ -78,7 +78,7 @@ impl ChannelBrowser {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Channel name"));
         // One line, as a textarea so misspellings can be underlined.
         let description = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 1).submit_on_enter(true).placeholder("Optional"));
-        let desc_spell = super::spell_field::Spell::new(&description, |b: &mut Self| &mut b.form.as_mut().expect("form").desc_spell, &self.theme, window, cx);
+        let desc_spell = acorn_spell::Spell::new(&description, |b: &mut Self| &mut b.form.as_mut().expect("form").desc_spell, &self.theme, window, cx);
         let picker = cx.new(|cx| PeoplePicker::new(self.session.clone(), self.theme.clone(), false, "Add people…", window, cx));
         picker.update(cx, |p, _| {
             p.exclude.insert(Picked::User(me));

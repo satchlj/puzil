@@ -438,8 +438,8 @@ impl Render for SearchView {
             .size_full()
             .bg(t.bg)
             .text_color(t.fg)
-            .on_action(cx.listener(|this, _: &super::composer::ComposerUp, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &super::composer::ComposerDown, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &acorn_kit::keys::FieldUp, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &acorn_kit::keys::FieldDown, _, cx| this.step(1, cx)))
             .child(
                 crate::theme::drag_region(div().id("search-header"))
                     .flex()

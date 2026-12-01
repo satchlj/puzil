@@ -19,31 +19,8 @@ pub struct Account {
 }
 
 /// `PUZIL_DATA_DIR`, else the gitignored `reference/data/` in debug builds, else the
-/// platform's per-user application data directory.
-pub fn data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("PUZIL_DATA_DIR") {
-        return d.into();
-    }
-    if cfg!(debug_assertions) {
-        return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../reference/data");
-    }
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Puzil")
-    } else {
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share")).join("puzil")
-    }
-}
-
-/// Where logs go: `~/Library/Logs/Puzil` on macOS, `<data dir>/logs` elsewhere and in
-/// debug builds.
-pub fn log_dir() -> PathBuf {
-    if cfg!(all(target_os = "macos", not(debug_assertions))) && std::env::var_os("PUZIL_DATA_DIR").is_none() {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        return home.join("Library/Logs/Puzil");
-    }
-    data_dir().join("logs")
-}
+/// platform's per-user application data folder; logs beside it (acorn's).
+pub use acorn_app::{data_dir, log_dir};
 
 pub fn secrets() -> Secrets {
     Secrets::open(data_dir().join("secrets.json"))

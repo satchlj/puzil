@@ -1,6 +1,7 @@
 //! The message composer: Enter sends, Shift+Enter is a newline, `@ # :` autocomplete,
 //! per-conversation drafts, file uploads, and editing an earlier message.
 
+use acorn_kit::keys::{FieldDown, FieldEscape, FieldTab, FieldUp};
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::{
@@ -16,18 +17,6 @@ use puzil_zulip::{
 use super::conversation::Target;
 use crate::{icons, runtime::on_tokio, session::Session, theme::Theme};
 
-actions!(composer, [ComposerUp, ComposerDown, ComposerTab, ComposerEscape]);
-
-/// Binds the composer keys. They sit in the text field's context (`Input`), registered after
-/// the field's own bindings so they are tried first.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("up", ComposerUp, Some("Input")),
-        KeyBinding::new("down", ComposerDown, Some("Input")),
-        KeyBinding::new("tab", ComposerTab, Some("Input")),
-        KeyBinding::new("escape", ComposerEscape, Some("Input")),
-    ]);
-}
 
 #[derive(Clone, Copy)]
 enum Key {
@@ -71,8 +60,8 @@ pub struct Composer {
     theme: Rc<Theme>,
     input: Entity<TextareaState>,
     topic: Option<Entity<TextareaState>>,
-    spell: super::spell_field::Spell,
-    topic_spell: Option<super::spell_field::Spell>,
+    spell: acorn_spell::Spell,
+    topic_spell: Option<acorn_spell::Spell>,
     mode: Mode,
     completion: Option<Completion>,
     uploads: usize,
@@ -92,9 +81,9 @@ impl Composer {
         let topic = matches!(target, Target::NewTopic(_))
             .then(|| cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 1).submit_on_enter(true).placeholder("Topic")));
         let subs = vec![cx.subscribe_in(&input, window, Self::on_input)];
-        let spell = super::spell_field::Spell::new(&input, |c: &mut Self| &mut c.spell, &theme, window, cx);
+        let spell = acorn_spell::Spell::new(&input, |c: &mut Self| &mut c.spell, &theme, window, cx);
         let topic_spell = topic.as_ref().map(|t| {
-            super::spell_field::Spell::new(t, |c: &mut Self| c.topic_spell.as_mut().expect("topic field"), &theme, window, cx)
+            acorn_spell::Spell::new(t, |c: &mut Self| c.topic_spell.as_mut().expect("topic field"), &theme, window, cx)
         });
         let mut this = Self {
             session: session.clone(),
@@ -655,10 +644,10 @@ impl Render for Composer {
             .pb_6()
             .gap_1()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.upload(paths.paths().to_vec(), window, cx)))
-            .on_action(cx.listener(|this, _: &ComposerUp, w, cx| this.on_key(Key::Up, w, cx)))
-            .on_action(cx.listener(|this, _: &ComposerDown, w, cx| this.on_key(Key::Down, w, cx)))
-            .on_action(cx.listener(|this, _: &ComposerTab, w, cx| this.on_key(Key::Tab, w, cx)))
-            .on_action(cx.listener(|this, _: &ComposerEscape, w, cx| this.on_key(Key::Escape, w, cx)))
+            .on_action(cx.listener(|this, _: &FieldUp, w, cx| this.on_key(Key::Up, w, cx)))
+            .on_action(cx.listener(|this, _: &FieldDown, w, cx| this.on_key(Key::Down, w, cx)))
+            .on_action(cx.listener(|this, _: &FieldTab, w, cx| this.on_key(Key::Tab, w, cx)))
+            .on_action(cx.listener(|this, _: &FieldEscape, w, cx| this.on_key(Key::Escape, w, cx)))
             .children(popup)
             .when(editing, |d| {
                 d.child(

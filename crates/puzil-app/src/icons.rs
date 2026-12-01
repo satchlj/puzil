@@ -1,7 +1,5 @@
 //! Lucide icons: the few Puzil draws, on top of gpui-kit's component set.
 
-use std::borrow::Cow;
-
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 gpui_kit::assets::icon_assets!(
@@ -9,24 +7,12 @@ gpui_kit::assets::icon_assets!(
     [ArrowBigDown, ArrowBigUp, AtSign, CirclePlus, CornerUpLeft, Hash, MessagesSquare, Pencil, Trash, Users, Bot, Lock, Link, Mail, FaceSlightlySmilingPlus, Compass, CheckCheck, BellOff, Bell, CircleCheck, LogOut, VolumeX, Search, Palette, Monitor, Sun, Moon, Building2, User, Settings2, PanelLeft, Minus, Plus, ArrowDown, ArrowRight, FolderInput, Volume2, X, UserPlus,]
 );
 
-pub struct AppAssets;
-
-impl AssetSource for AppAssets {
-    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(b) = Extra.load(path)? {
-            return Ok(Some(b));
-        }
-        gpui_kit::assets::Assets.load(path)
-    }
-
-    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut v = gpui_kit::assets::Assets.list(path)?;
-        v.extend(Extra.list(path)?);
-        v.sort();
-        v.dedup();
-        Ok(v)
-    }
+/// Puzil's icons, then gpui-kit's, for `with_assets`.
+pub fn assets() -> impl AssetSource {
+    acorn_kit::icons::Assets(Extra)
 }
+
+pub use acorn_kit::icons::icon;
 
 /// Discord's channel glyph: a `#`, with a small lock at its upper right for a private
 /// channel. `bg` is the surface behind it (the lock is cut out of the hash with it).
@@ -58,16 +44,11 @@ pub fn app_icon(points: f32) -> std::sync::Arc<RenderImage> {
     if let Some((_, i)) = cache.iter().find(|(s, _)| *s == px) {
         return i.clone();
     }
-    let mut rgba = puzil_avatar::app_icon_style().render_icon(px);
+    let mut rgba = acorn_avatar::app_icon_style().render_icon(px);
     for p in rgba.chunks_exact_mut(4) {
         p.swap(0, 2);
     }
     let img = std::sync::Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(rgba)]));
     cache.push((px, img.clone()));
     img
-}
-
-/// An icon by its Lucide file name (`"corner-up-left"`), tinted with the text colour.
-pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {
-    svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(color)
 }

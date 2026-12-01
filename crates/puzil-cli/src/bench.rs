@@ -89,7 +89,7 @@ pub fn run(corpus_path: Option<PathBuf>, replay_path: Option<PathBuf>) -> Result
     let mut seen = std::collections::HashSet::new();
     for h in &html {
         for (tex, mathml, display) in puzil_render::ast::MessageAst::from_html(h).math() {
-            let s = puzil_math::MathSource { tex: tex.into(), mathml: mathml.map(Into::into), display };
+            let s = acorn_math::MathSource { tex: tex.into(), mathml: mathml.map(Into::into), display };
             if seen.insert(s.key()) {
                 sources.push(s);
             }
@@ -97,7 +97,7 @@ pub fn run(corpus_path: Option<PathBuf>, replay_path: Option<PathBuf>) -> Result
     }
     if !sources.is_empty() {
         let t = Instant::now();
-        let mut ts = puzil_math::Typesetter::new();
+        let mut ts = acorn_math::Typesetter::new();
         let ok = sources.iter().filter(|s| ts.render(s).is_ok()).count();
         let ms = t.elapsed().as_secs_f64() * 1000.;
         out["math_formulas"] = json!(sources.len());

@@ -73,7 +73,7 @@ pub struct ChannelSettings {
     tab: Tab,
     name: Entity<InputState>,
     description: Entity<TextareaState>,
-    desc_spell: super::spell_field::Spell,
+    desc_spell: acorn_spell::Spell,
     filter: Entity<InputState>,
     /// Add people, while open.
     adder: Option<(Entity<PeoplePicker>, Subscription)>,
@@ -111,7 +111,7 @@ impl ChannelSettings {
         name.update(cx, |i, cx| i.set_value(name_base.clone(), window, cx));
         let description = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).submit_on_enter(true).placeholder("What it's for"));
         description.update(cx, |i, cx| i.set_value(desc_base.clone(), window, cx));
-        let desc_spell = super::spell_field::Spell::new(&description, |c: &mut Self| &mut c.desc_spell, &theme, window, cx);
+        let desc_spell = acorn_spell::Spell::new(&description, |c: &mut Self| &mut c.desc_spell, &theme, window, cx);
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter subscribers"));
         let subs = vec![
             cx.subscribe_in(&name, window, |this, _, e: &InputEvent, _, cx| {

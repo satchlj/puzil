@@ -442,10 +442,11 @@ impl SettingsView {
         let app_eff = st.resolve(None);
         let mut out = vec![self.heading("Theme").into_any_element()];
         // Theme cards: each palette in light and dark, click to choose.
-        let cards = Palette::ALL.iter().map(|p| {
-            let p = *p;
+        let cards = Palette::choices().into_iter().map(|p| {
             let selected = eff.palette == p;
+            // Omarchy's theme is one theme, light or dark; the built-ins show both modes.
             let (l, d) = (Theme::of(p, false), Theme::of(p, true));
+            let single = p.sets_mode();
             let swatch = |th: &Theme| {
                 div()
                     .flex_1()
@@ -480,7 +481,7 @@ impl SettingsView {
                 .border_color(if selected { t.accent } else { gpui_kit::transparent_black() })
                 .cursor_pointer()
                 .hover(|s| s.bg(t.bg_hover))
-                .child(div().flex().flex_row().rounded(px(6.)).overflow_hidden().border_1().border_color(t.border).child(swatch(&l)).child(swatch(&d)))
+                .child(div().flex().flex_row().rounded(px(6.)).overflow_hidden().border_1().border_color(t.border).child(swatch(&l)).when(!single, |r| r.child(swatch(&d))))
                 .child(
                     div()
                         .flex()
@@ -500,15 +501,22 @@ impl SettingsView {
         if let Some(info) = self.layer_info("palette", layer.palette.is_some(), app_eff.palette.label().to_string(), cx, |l| l.palette = None) {
             out.push(self.row("Theme for this server", None, div(), Some(info)).into_any_element());
         }
+        let locked = eff.palette.sets_mode();
         let mode = self.segmented(
             "mode",
             &[("System", Mode::System), ("Light", Mode::Light), ("Dark", Mode::Dark)],
             &eff.mode,
             cx,
-            |this, v, cx| this.change(move |l| l.mode = Some(v), cx),
+            move |this, v, cx| {
+                if !locked {
+                    this.change(move |l| l.mode = Some(v), cx)
+                }
+            },
         );
+        let mode = mode.when(locked, |d| d.opacity(0.45));
         let mode_info = self.layer_info("mode", layer.mode.is_some(), format!("{:?}", app_eff.mode), cx, |l| l.mode = None);
-        out.push(self.row("Mode", Some(&format!("Light, dark, or follow {}.", crate::platform::OS_NAME)), mode, mode_info).into_any_element());
+        let mode_desc = if locked { "Set by your Omarchy theme.".to_string() } else { format!("Light, dark, or follow {}.", crate::platform::OS_NAME) };
+        out.push(self.row("Mode", Some(&mode_desc), mode, mode_info).into_any_element());
         let clock = self.segmented("clock", &[("12-hour", false), ("24-hour", true)], &eff.clock_24h, cx, |this, v, cx| {
             this.change(move |l| l.clock_24h = Some(v), cx)
         });

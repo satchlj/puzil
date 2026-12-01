@@ -2,6 +2,7 @@
 //! channel narrows the list to its topics (`#channel › …`), since a topic is what opens.
 //! Tab on a person adds them as a chip, for a direct message with several people.
 
+use acorn_kit::keys::{FieldDown, FieldEscape, FieldTab, FieldUp};
 use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::{
@@ -15,9 +16,11 @@ use puzil_zulip::{
 };
 
 use super::{
-    composer::{ComposerDown, ComposerEscape, ComposerTab, ComposerUp},
+    
     conversation::Target,
 };
+use acorn_kit::fuzzy::fuzzy;
+
 use crate::{icons, session::Session, theme::Theme};
 
 pub enum SwitcherEvent {
@@ -55,48 +58,6 @@ pub struct Switcher {
 }
 
 impl EventEmitter<SwitcherEvent> for Switcher {}
-
-/// Fuzzy match of `q` (lowercase) in `text`: a prefix, a word start, a substring, or the
-/// initials of words ("ab" for Ada Byron); scattered letters don't count. Higher is better:
-/// a prefix beats a word start beats the rest, runs of consecutive characters count extra,
-/// and long names lose a little.
-fn fuzzy(q: &str, text: &str) -> Option<i64> {
-    if q.is_empty() {
-        return Some(0);
-    }
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let qs: Vec<char> = q.chars().collect();
-    let joined: String = t.iter().collect();
-    let mut score = if joined.starts_with(q) {
-        1000
-    } else if joined.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q)) {
-        700
-    } else if joined.contains(q) {
-        400
-    } else {
-        0
-    };
-    if score == 0 {
-        // Initials: each query character starts a word, in order.
-        let initials: String = t.iter().enumerate().filter(|(i, c)| c.is_alphanumeric() && (*i == 0 || !t[i - 1].is_alphanumeric())).map(|(_, c)| *c).collect();
-        let mut it = initials.chars();
-        if !qs.iter().all(|q| it.any(|c| c == *q)) {
-            return None;
-        }
-        score = 300;
-    }
-    let (mut qi, mut run, mut last) = (0, 0i64, usize::MAX);
-    for (i, c) in t.iter().enumerate() {
-        if qi < qs.len() && *c == qs[qi] {
-            run = if last != usize::MAX && i == last + 1 { run + 1 } else { 0 };
-            let word_start = i == 0 || !t[i - 1].is_alphanumeric();
-            score += 10 + run * 15 + if word_start { 25 } else { 0 };
-            last = i;
-            qi += 1;
-        }
-    }
-    Some(score - t.len() as i64)
-}
 
 impl Switcher {
     /// `people`: already picked (Add people in a DM starts with the people in it).
@@ -450,10 +411,10 @@ impl Render for Switcher {
             .p_4()
             .gap_3()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_action(cx.listener(|this, _: &ComposerUp, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &ComposerDown, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &ComposerTab, window, cx| this.add(window, cx)))
-            .on_action(cx.listener(|_, _: &ComposerEscape, _, cx| cx.emit(SwitcherEvent::Dismiss)))
+            .on_action(cx.listener(|this, _: &FieldUp, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &FieldDown, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &FieldTab, window, cx| this.add(window, cx)))
+            .on_action(cx.listener(|_, _: &FieldEscape, _, cx| cx.emit(SwitcherEvent::Dismiss)))
             // Backspace in an empty field takes out the last person picked.
             .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
                 if !this.picked.is_empty() && this.input.read(cx).value().is_empty() {

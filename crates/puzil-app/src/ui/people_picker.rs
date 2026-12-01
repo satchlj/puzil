@@ -1,6 +1,7 @@
 //! A search field for people (and optionally user groups), with suggestions under it: adding
 //! subscribers, choosing who a permission covers, the people of a new channel.
 
+use acorn_kit::keys::{FieldDown, FieldEscape, FieldUp};
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::{
@@ -11,7 +12,7 @@ use gpui_kit::{
 use puzil_zulip::types::UserId;
 
 use super::{
-    composer::{ComposerDown, ComposerEscape, ComposerUp},
+    
     kit,
 };
 use crate::{icons, session::Session, theme::Theme};
@@ -151,19 +152,19 @@ impl Render for PeoplePicker {
         let n = rows.len();
         div()
             .relative()
-            .on_action(cx.listener(move |this, _: &ComposerUp, _, cx| {
+            .on_action(cx.listener(move |this, _: &FieldUp, _, cx| {
                 if n > 0 {
                     this.sel = (this.sel + n - 1) % n;
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(move |this, _: &ComposerDown, _, cx| {
+            .on_action(cx.listener(move |this, _: &FieldDown, _, cx| {
                 if n > 0 {
                     this.sel = (this.sel + 1) % n;
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|_, _: &ComposerEscape, _, cx| cx.emit(PeopleEvent::Dismiss)))
+            .on_action(cx.listener(|_, _: &FieldEscape, _, cx| cx.emit(PeopleEvent::Dismiss)))
             .child(kit::field(&t, &self.input, focused))
             .when(focused && n > 0, |d| {
                 d.child(

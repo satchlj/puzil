@@ -4,7 +4,7 @@
 use std::{collections::HashSet, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::*;
-use puzil_math::{Engine, Key, MathSource};
+use acorn_math::{Engine, Key, MathSource};
 
 pub struct MathHub {
     pub engine: Arc<Engine>,

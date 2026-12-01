@@ -132,7 +132,7 @@ pub struct Conversation {
     bar_hovered: Option<MessageId>,
     /// Bounds of unread rows painted this frame, for marking them read.
     painted: Rc<RefCell<Vec<(MessageId, Bounds<Pixels>)>>>,
-    math: Arc<puzil_math::Engine>,
+    math: Arc<acorn_math::Engine>,
     /// Messages whose formulas were already queued for typesetting.
     prefetched: HashSet<MessageId>,
     images: Entity<Images>,
@@ -306,7 +306,7 @@ impl Conversation {
     }
 
     /// Rebuilds messages that were waiting on any of these formulas.
-    fn on_math(&mut self, keys: &HashSet<puzil_math::Key>, cx: &mut Context<Self>) {
+    fn on_math(&mut self, keys: &HashSet<acorn_math::Key>, cx: &mut Context<Self>) {
         let stale: Vec<MessageId> =
             self.built.borrow().iter().filter(|(_, b)| !b.pending.is_disjoint(keys)).map(|(id, _)| *id).collect();
         if stale.is_empty() {

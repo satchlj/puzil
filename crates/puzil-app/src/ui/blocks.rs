@@ -48,7 +48,7 @@ pub struct BuiltMsg {
     pub blocks: Vec<BuiltBlock>,
     pub paras: Vec<Rc<Paragraph>>,
     /// Formulas still being typeset; rebuild when any of them is ready.
-    pub pending: HashSet<puzil_math::Key>,
+    pub pending: HashSet<acorn_math::Key>,
     /// Images this message shows (media thumbnails and custom emoji). Emoji not yet loaded
     /// need a rebuild when they arrive; media only need a repaint unless their size was
     /// unknown.
@@ -73,7 +73,7 @@ pub const QUOTE_KEY: usize = usize::MAX;
 struct Ctx<'a> {
     theme: &'a Theme,
     me: u64,
-    math: Option<&'a puzil_math::Engine>,
+    math: Option<&'a acorn_math::Engine>,
     images: Option<ImageLookup<'a>>,
     paras: Vec<Rc<Paragraph>>,
     spoilers: usize,
@@ -138,7 +138,7 @@ pub fn build(
     ast: &MessageAst,
     theme: &Theme,
     me: u64,
-    math: Option<&puzil_math::Engine>,
+    math: Option<&acorn_math::Engine>,
     images: Option<ImageLookup<'_>>,
     inline: Option<Inline<'_>>,
 ) -> BuiltMsg {
