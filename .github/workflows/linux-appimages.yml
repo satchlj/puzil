@@ -1,9 +1,13 @@
 # Builds the Linux AppImages for a release and attaches them to it, signed with the key
 # Puzil's updater checks (the PUZIL_UPDATE_KEY secret). Runs when a release is published,
-# or by hand for an existing tag.
+# or by hand for an existing tag. A push to main builds without signing or uploading, only to
+# refresh the Rust cache: a release's tag can restore caches saved on main, but not ones saved
+# on an earlier tag.
 name: Linux AppImages
 
 on:
+  push:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -28,14 +32,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.TAG || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
+      # Dependencies and the toolchain's registry, per runner; saved only from main.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.runner }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libfontconfig-dev libfreetype-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libvulkan-dev file
+      - name: Build (cache only)
+        if: github.event_name == 'push'
+        run: tools/linux/appimage.sh
       - name: Build and sign
+        if: github.event_name != 'push'
         env:
           KEY: ${{ secrets.PUZIL_UPDATE_KEY }}
         run: |
@@ -43,6 +56,7 @@ jobs:
           PUZIL_UPDATE_KEY_FILE="$RUNNER_TEMP/key.pem" tools/linux/appimage.sh
           rm -f "$RUNNER_TEMP/key.pem"
       - name: Attach to the release
+        if: github.event_name != 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/*.AppImage dist/*.AppImage.sig --clobber
