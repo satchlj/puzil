@@ -113,7 +113,7 @@ impl Conversation {
                 .child(div().mt(px(2.)).child(if working {
                     div().size(px(8.)).mt(px(2.)).rounded_full().bg(hsla(265. / 360., 0.35, 0.55, 1.)).into_any_element()
                 } else {
-                    icons::icon("sparkles", 13., hsla(265. / 360., 0.35, 0.55, 1.)).into_any_element()
+                    icons::icon("bot-message-square", 13., hsla(265. / 360., 0.35, 0.55, 1.)).into_any_element()
                 }))
                 .child(div().flex_1().min_w_0().child(text))
                 .child(div().text_size(px(12.)).text_color(t.faint).child("Only you see this"))

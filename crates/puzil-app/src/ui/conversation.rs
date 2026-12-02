@@ -1117,6 +1117,7 @@ impl Conversation {
 
         let weak = cx.entity().downgrade();
         let rc = RenderCtx {
+            on_quote: None,
             msg: id,
             theme: t.clone(),
             selection: self.selection.clone(),

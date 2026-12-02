@@ -166,9 +166,70 @@ pub fn wrap_answer(answer: &str, label: Label, asker: &str) -> String {
     format!("{fence}spoiler {} Muse, via {asker} | {title}\n{answer}\n{fence}", label.glyph())
 }
 
+/// The text of each top-level quote in an answer's Markdown, in order: runs of `>` lines
+/// (with lazy continuation lines) and Zulip's ```` ```quote ```` fences. Nested quotes stay
+/// inside their outer one, with one `>` taken off; quotes in lists or code don't count.
+pub fn quotes(md: &str) -> Vec<String> {
+    fn quoted(l: &str) -> Option<&str> {
+        let t = l.trim_start_matches(' ');
+        (l.len() - t.len() <= 3).then_some(t)?.strip_prefix('>').map(|r| r.strip_prefix(' ').unwrap_or(r))
+    }
+    fn fence(l: &str) -> Option<(char, usize, &str)> {
+        let t = l.trim_start_matches(' ');
+        if l.len() - t.len() > 3 {
+            return None;
+        }
+        let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
+        let n = t.chars().take_while(|x| *x == c).count();
+        (n >= 3).then(|| (c, n, t[n..].trim()))
+    }
+    let mut out = Vec::new();
+    let mut cur: Option<Vec<&str>> = None;
+    let mut lines = md.lines();
+    while let Some(l) = lines.next() {
+        if let Some(q) = quoted(l) {
+            cur.get_or_insert_with(Vec::new).push(q);
+            continue;
+        }
+        if let Some(q) = cur.take() {
+            if !l.trim().is_empty() && fence(l).is_none() {
+                // A lazy continuation of the quote's paragraph.
+                let mut q = q;
+                q.push(l.trim_start());
+                cur = Some(q);
+                continue;
+            }
+            out.push(q.join("\n"));
+        }
+        if let Some((c, n, info)) = fence(l) {
+            let mut body = Vec::new();
+            for l in lines.by_ref() {
+                if fence(l).is_some_and(|(c2, n2, rest)| c2 == c && n2 >= n && rest.is_empty()) {
+                    break;
+                }
+                body.push(l);
+            }
+            if info == "quote" {
+                out.push(body.join("\n"));
+            }
+        }
+    }
+    if let Some(q) = cur {
+        out.push(q.join("\n"));
+    }
+    out.into_iter().map(|q| q.trim().to_string()).filter(|q| !q.is_empty()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_quotes() {
+        let md = "Try:\n\n> First line\n> second.\n\nOr\n> lazy\ncontinued\n\n```\n> not a quote\n```\n\n```quote\nFenced.\n```\n- > in a list\n>> nested\n";
+        assert_eq!(quotes(md), ["First line\nsecond.", "lazy\ncontinued", "Fenced.", "> nested"]);
+        assert!(quotes("No quotes here.").is_empty());
+    }
 
     #[test]
     fn wraps_answers() {

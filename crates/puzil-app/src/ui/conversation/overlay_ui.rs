@@ -187,6 +187,21 @@ impl Conversation {
                 }
             })
             .unwrap_or_default();
+        // The service doesn't count a vote on a topic you started; other refusals are known
+        // once it has said so. Either way the arrows say why rather than doing nothing.
+        let me = self.session.read(cx).state.me;
+        let blocked: Option<SharedString> = self
+            .overlay
+            .as_ref()
+            .and_then(|o| o.read(cx).vote_refused.get(&target.id).cloned())
+            .map(|why| {
+                let mut why = why;
+                if let Some(c) = why.get(..1) {
+                    why = c.to_uppercase() + &why[1..];
+                }
+                why.into()
+            })
+            .or_else(|| (kind == Kind::Topic && target.sender_id == me).then(|| "You started this topic, so your vote wouldn't count".into()));
         let btn = |glyph: &'static str, dir: i64, on: bool, cx: &mut Context<Self>| {
             let color = match (on, dir > 0) {
                 (true, true) => hsla(0.06, 0.95, 0.55, 1.),
@@ -200,13 +215,17 @@ impl Conversation {
                 .items_center()
                 .justify_center()
                 .rounded(px(4.))
-                .cursor_pointer()
-                .hover(|s| s.bg(t.bg_selected.opacity(0.7)))
                 .child(icons::icon(glyph, 18., color))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.vote(kind, target, dir, cx)
-                }))
+                .map(|d| match blocked.clone() {
+                    Some(why) => {
+                        let tt = t.clone();
+                        d.opacity(0.4).tooltip(move |_, cx| crate::ui::kit::tip(why.clone(), tt.clone(), cx)).on_click(|_, _, cx| cx.stop_propagation())
+                    }
+                    None => d.cursor_pointer().hover(|s| s.bg(t.bg_selected.opacity(0.7))).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.vote(kind, target, dir, cx)
+                    })),
+                })
         };
         div()
             .flex()

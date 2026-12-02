@@ -55,8 +55,11 @@ const SIDEBAR_W: f32 = 240.;
 const MIN_W: f32 = 200.;
 const MAX_W: f32 = 420.;
 
-/// Dragging the sidebar's right edge.
-struct Resize;
+/// Dragging the sidebar's right edge (followed by the workspace, which outlives the sidebar
+/// while a drag hides it).
+pub struct Resize;
+/// Let go narrower than this and the sidebar hides.
+const COLLAPSE_BELOW: f32 = 120.;
 struct NoGhost;
 impl Render for NoGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -175,6 +178,8 @@ pub struct Sidebar {
     /// The server rail; hidden until there's more than one organization to switch between.
     rail_open: bool,
     width: f32,
+    /// The width when the current edge drag began, to come back to if it hides the sidebar.
+    drag_from: Option<f32>,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -204,6 +209,26 @@ impl Sidebar {
     pub fn cached_width(&self) -> Option<f32> {
         let sliding = self.rail_toggled.is_some_and(|t| t.elapsed().as_millis() < 260);
         (!sliding).then_some(if self.rail_open { 72. + self.width } else { self.width })
+    }
+
+    /// Follows a drag of the right edge to `x` (from the window's left edge). Returns whether
+    /// it went far enough past the minimum width that the sidebar should hide.
+    pub fn drag_edge_to(&mut self, x: f32, cx: &mut Context<Self>) -> bool {
+        let w = x - if self.rail_open { 72. } else { 0. };
+        let from = *self.drag_from.get_or_insert(self.width);
+        if w < COLLAPSE_BELOW {
+            if self.width != from {
+                self.width = from;
+                cx.notify();
+            }
+            return true;
+        }
+        let to = w.clamp(MIN_W, MAX_W).round();
+        if to != self.width {
+            self.width = to;
+            cx.notify();
+        }
+        false
     }
 
     pub fn new(session: Entity<Session>, theme: Rc<Theme>, cx: &mut Context<Self>) -> Self {
@@ -249,6 +274,7 @@ impl Sidebar {
             collapsed_groups: saved.collapsed_groups.iter().cloned().collect(),
             rail_open: false,
             width: saved.width.unwrap_or(SIDEBAR_W).clamp(MIN_W, MAX_W),
+            drag_from: None,
             scroll: ScrollHandle::new(),
             _subs: subs,
         }
@@ -818,6 +844,7 @@ impl Render for Sidebar {
         let menu = self.render_menu(cx);
         // Not on every frame of a drag (resizing writes once it's let go).
         if !cx.has_active_drag() {
+            self.drag_from = None;
             self.persist();
         }
         let t = self.theme.clone();
@@ -1289,13 +1316,6 @@ impl Render for Sidebar {
             .flex_none()
             .overflow_hidden()
             .w(px(rail_w + w))
-            .on_drag_move::<Resize>(cx.listener(move |this, e: &DragMoveEvent<Resize>, _, cx| {
-                let to = (f32::from(e.event.position.x - e.bounds.origin.x) - rail_w).clamp(MIN_W, MAX_W).round();
-                if to != this.width {
-                    this.width = to;
-                    cx.notify();
-                }
-            }))
             .children(menu)
             .child(header)
             .child({

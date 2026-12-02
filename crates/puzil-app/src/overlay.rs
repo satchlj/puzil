@@ -65,6 +65,9 @@ pub struct Overlay {
     health: Health,
     pub message_scores: HashMap<MessageId, Score>,
     pub topic_scores: HashMap<MessageId, Score>,
+    /// Votes the service turned down, by what was voted on, with its reason (such as a vote
+    /// on a topic you started), so the arrows can say so instead of doing nothing.
+    pub vote_refused: HashMap<u64, String>,
     pub inline: HashMap<MessageId, Vec<InlineReaction>>,
     anchors: HashMap<TopicKey, Option<Anchor>>,
     anchors_loading: HashSet<TopicKey>,
@@ -112,6 +115,7 @@ impl Overlay {
             health: Health::default(),
             message_scores: HashMap::new(),
             topic_scores: HashMap::new(),
+            vote_refused: HashMap::new(),
             inline: HashMap::new(),
             anchors: HashMap::new(),
             anchors_loading: HashSet::new(),
@@ -337,6 +341,11 @@ impl Overlay {
                         Kind::Message => this.message_scores.insert(target.id, s),
                         Kind::Topic => this.topic_scores.insert(target.id, s),
                     };
+                    this.emit(OverlayChanged::default(), cx);
+                }
+                Err(CallError::Refused(why)) => {
+                    tracing::info!("overlay: vote refused: {why}");
+                    this.vote_refused.insert(target.id, why);
                     this.emit(OverlayChanged::default(), cx);
                 }
                 Err(e) => this.on_error(e, cx),
