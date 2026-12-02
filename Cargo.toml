@@ -3,12 +3,12 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets"] }
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -19,13 +19,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # acorn: the GPUI app ingredients this app is built from (https://github.com/satchlj/acorn).
 # Pinned to a commit; to work on acorn alongside, add a [patch."https://github.com/satchlj/acorn"]
 # section pointing each crate at a local checkout.
-acorn-app = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
-acorn-theme = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
-acorn-kit = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
-acorn-spell = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
-acorn-update = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
-acorn-math = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
-acorn-avatar = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
+acorn-app = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+acorn-theme = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+acorn-kit = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+acorn-spell = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+acorn-update = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+acorn-math = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+acorn-avatar = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
 
 # What ships (tools/macos/bundle.sh, tools/linux/appimage.sh) and what the benchmarks measure:
 # whole-program optimization, ~25% less frame work than `release` and a smaller binary, at
@@ -38,7 +38,9 @@ codegen-units = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-# GPUI's macOS renderer and platform, patched (acorn's vendor/*/ACORN.md).
+# GPUI's macOS renderer and platform, and its Linux platform, patched (acorn's vendor/*/ACORN.md).
 [patch.crates-io]
-gpui-pre-apple = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
-gpui-pre-macos = { git = "https://github.com/satchlj/acorn", rev = "a7456eebf2baffccb510395509a62d815c3d587e" }
+gpui-pre = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+gpui-pre-apple = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+gpui-pre-macos = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }
+gpui-pre-linux = { git = "https://github.com/satchlj/acorn", rev = "ae82a1f01866ad8194d57da86a1d2624bedfd092" }

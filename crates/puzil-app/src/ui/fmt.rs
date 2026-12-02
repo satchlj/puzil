@@ -36,3 +36,14 @@ pub fn datetime(ts: i64) -> String {
         _ => format!("{} {}", d.format("%-m/%-d/%Y"), time(ts)),
     }
 }
+
+/// When something last happened, for a status line: `at 3:04 PM` today, `yesterday at 3:04 PM`,
+/// else `on 11/15/2026`.
+pub fn checked_at(ts: i64) -> String {
+    let d = local(ts);
+    match (Local::now().date_naive() - d.date_naive()).num_days() {
+        0 => format!("at {}", time(ts)),
+        1 => format!("yesterday at {}", time(ts)),
+        _ => format!("on {}", d.format("%-m/%-d/%Y")),
+    }
+}

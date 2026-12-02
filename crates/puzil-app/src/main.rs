@@ -16,6 +16,7 @@ mod icons;
 mod math;
 mod media;
 mod menus;
+mod muse;
 mod overlay;
 mod runtime;
 mod servers;
@@ -25,6 +26,7 @@ mod theme;
 mod typing;
 mod ui;
 mod updates;
+mod zoom;
 
 use std::{borrow::Cow, time::Duration};
 
@@ -342,11 +344,16 @@ fn main() {
         }
         tracing::debug!("gpui-kit init done at {:.0?}", since());
         bench::mark("gpuikit_init_done");
-        // Figtree (UI and messages), Unbounded (display) and JetBrains Mono (code), all OFL;
+        // Figtree (UI and messages), Unbounded (display) and JetBrains Mono (code, plus a scaled
+        // copy for inline code), all OFL;
         // Discord's own gg sans, Ginto Nord and gg mono aren't licensed for this.
         cx.text_system()
             .add_fonts({
-                let mut f = vec![Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilAtoms.ttf")[..])];
+                let mut f = vec![
+                    Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilAtoms.ttf")[..]),
+                    Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilInlineMono-Regular.ttf")[..]),
+                    Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilInlineMono-Bold.ttf")[..]),
+                ];
                 f.extend(acorn_theme::fonts());
                 f
             })
@@ -367,6 +374,7 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([KeyBinding::new(chord!("q"), Quit, None)]);
         menus::init(cx);
+        zoom::init(cx);
         bench::mark("menus");
         // A benchmark always runs at the same size, so runs compare.
         let saved = if bench::active() { None } else { acorn_app::window::saved_bounds() };
@@ -385,6 +393,7 @@ fn main() {
             cx,
             |window, cx| {
                 acorn_app::window::attach(window, cx);
+                zoom::apply(window, cx);
                 bench::mark("window_created");
                 cx.new(|cx| Root::new(window, cx))
             },

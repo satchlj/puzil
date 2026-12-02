@@ -368,6 +368,25 @@ impl SettingsView {
             .on_click(move |_, _, cx| cx.open_url(&url))
     }
 
+    /// A quiet button for a secondary action here in Puzil (add `on_click`).
+    fn plain_button(&self, id: &str, label: &str) -> Stateful<Div> {
+        let t = &self.theme;
+        div()
+            .id(SharedString::from(id.to_string()))
+            .flex()
+            .items_center()
+            .px_3()
+            .h(px(32.))
+            .rounded(px(4.))
+            .bg(t.input_bg)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.bg_selected))
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.fg)
+            .child(label.to_string())
+    }
+
     /// A filled button for an action here in Puzil (add `on_click`).
     fn action_button(&self, id: &str, label: &str) -> Stateful<Div> {
         let t = &self.theme;
@@ -954,7 +973,31 @@ impl SettingsView {
             match (u.available.clone(), u.phase.clone()) {
                 // A build from source on Linux isn't updated.
                 (None, _) if !updates::supported() => div().into_any_element(),
-                (None, _) => div().text_size(px(13.)).text_color(t.faint).child("Up to date").into_any_element(),
+                // When the last check was, and a way to check again (Linux has no menu bar).
+                (None, _) => {
+                    let (status, color) = if u.checking {
+                        ("Checking…".to_string(), t.faint)
+                    } else if u.check_failed.is_some() {
+                        ("Couldn't check for updates".to_string(), t.danger)
+                    } else if let Some(at) = u.last_checked {
+                        (format!("Checked {}", super::fmt::checked_at(at)), t.faint)
+                    } else {
+                        ("Not checked yet".to_string(), t.faint)
+                    };
+                    let checking = u.checking;
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .child(div().text_size(px(13.)).text_color(color).child(status))
+                        .child(
+                            self.plain_button("check-updates", "Check now")
+                                .when(checking, |d| d.opacity(0.5))
+                                .when(!checking, |d| d.on_click(|_, _, cx| updates::check_now(cx))),
+                        )
+                        .into_any_element()
+                }
                 (Some(r), Phase::Idle) if installable => self
                     .action_button("update", &format!("Update to {} and restart", r.version))
                     .on_click(|_, _, cx| updates::install(cx))
@@ -1066,7 +1109,7 @@ impl Render for SettingsView {
                     .items_center()
                     .gap_2()
                     .h(px(48.))
-                    .px_4()
+                    .pl(px(super::header_left(cx))).pr_4()
                     .flex_none()
                     .bg(t.bg)
                     .border_b_1()

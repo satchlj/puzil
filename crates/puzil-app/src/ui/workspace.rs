@@ -16,7 +16,9 @@ use crate::{
     theme::Theme,
 };
 
-actions!(workspace, [CloseLightbox, QuickSwitch, OpenSearch, OpenSettings, ShowAbout]);
+actions!(workspace, [CloseLightbox, QuickSwitch, OpenSearch, OpenSettings, ShowAbout, ToggleSidebar]);
+
+const SHOW_SIDEBAR_TIP: &str = if cfg!(target_os = "macos") { "Show sidebar  ⌘\\" } else { "Show sidebar  Ctrl+\\" };
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -25,7 +27,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-k", QuickSwitch, None),
         KeyBinding::new("cmd-f", OpenSearch, None),
         KeyBinding::new("ctrl-f", OpenSearch, None),
+        KeyBinding::new(acorn_app::chord!("\\"), ToggleSidebar, None),
     ]);
+    cx.on_action(|_: &ToggleSidebar, cx| {
+        let hidden = crate::settings::sidebar_hidden(cx);
+        crate::settings::set_sidebar_hidden(!hidden, cx);
+        cx.refresh_windows();
+    });
 }
 
 pub struct Workspace {
@@ -602,6 +610,7 @@ impl Render for Workspace {
         });
         let lightbox = self.lightbox.clone().map(|m| self.render_lightbox(&m, window, cx).into_any_element());
         let t = &self.theme;
+        let sidebar_hidden = crate::settings::sidebar_hidden(cx);
         div()
             .relative()
             .flex()
@@ -621,9 +630,11 @@ impl Render for Workspace {
             // frame otherwise): scrolling a conversation used to lay it out and paint it again
             // every frame, ~10% of the work.
             // Not while dragging a topic: its drop targets highlight under the pointer.
-            .child(match self.sidebar.read(cx).cached_width().filter(|_| !cx.has_active_drag()) {
-                Some(w) => AnyView::from(self.sidebar.clone()).cached(StyleRefinement::default().w(px(w)).h_full().flex_none()).into_any_element(),
-                None => self.sidebar.clone().into_any_element(),
+            .when(!sidebar_hidden, |d| {
+                d.child(match self.sidebar.read(cx).cached_width().filter(|_| !cx.has_active_drag()) {
+                    Some(w) => AnyView::from(self.sidebar.clone()).cached(StyleRefinement::default().w(px(w)).h_full().flex_none()).into_any_element(),
+                    None => self.sidebar.clone().into_any_element(),
+                })
             })
             .child(match (&self.browser, &self.conversation) {
                 _ if self.welcome.is_some() => {
@@ -667,6 +678,30 @@ impl Render for Workspace {
                     .child(div().text_color(t.muted).child("Pick a topic or a direct message from the sidebar.")),
             })
             .children(self.render_update_prompt(cx))
+            // With the sidebar hidden, a button beside the traffic lights brings it back.
+            .when(sidebar_hidden, |d| {
+                let tip_theme = t.clone();
+                d.child(
+                    div()
+                        .id("show-sidebar")
+                        .absolute()
+                        .top(px(12.))
+                        .left(px(crate::zoom::lights_inset()))
+                        .size(px(24.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(tip_theme.bg_hover))
+                        .tooltip({
+                            let t = t.clone();
+                            move |_, cx| super::kit::tip(SHOW_SIDEBAR_TIP, t.clone(), cx)
+                        })
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
+                        .child(crate::icons::icon("panel-left", 18., t.icon)),
+                )
+            })
             .children(switcher)
             .children(move_dialog)
             .children(lightbox)

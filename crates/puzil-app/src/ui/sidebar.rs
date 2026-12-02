@@ -47,8 +47,22 @@ struct Saved {
     show_all: Vec<StreamId>,
     open_folders: Vec<(StreamId, String)>,
     collapsed_groups: Vec<String>,
+    /// The width it was dragged to (none: the default).
+    #[serde(default)]
+    width: Option<f32>,
 }
 const SIDEBAR_W: f32 = 240.;
+const MIN_W: f32 = 200.;
+const MAX_W: f32 = 420.;
+
+/// Dragging the sidebar's right edge.
+struct Resize;
+struct NoGhost;
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
 
 #[derive(Default, Clone, Copy)]
 struct Count {
@@ -160,6 +174,7 @@ pub struct Sidebar {
     collapsed_groups: HashSet<String>,
     /// The server rail; hidden until there's more than one organization to switch between.
     rail_open: bool,
+    width: f32,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -188,7 +203,7 @@ impl Sidebar {
     /// every frame.
     pub fn cached_width(&self) -> Option<f32> {
         let sliding = self.rail_toggled.is_some_and(|t| t.elapsed().as_millis() < 260);
-        (!sliding).then_some(if self.rail_open { 72. + SIDEBAR_W } else { SIDEBAR_W })
+        (!sliding).then_some(if self.rail_open { 72. + self.width } else { self.width })
     }
 
     pub fn new(session: Entity<Session>, theme: Rc<Theme>, cx: &mut Context<Self>) -> Self {
@@ -233,6 +248,7 @@ impl Sidebar {
             last_saved: Some(saved.clone()),
             collapsed_groups: saved.collapsed_groups.iter().cloned().collect(),
             rail_open: false,
+            width: saved.width.unwrap_or(SIDEBAR_W).clamp(MIN_W, MAX_W),
             scroll: ScrollHandle::new(),
             _subs: subs,
         }
@@ -265,6 +281,7 @@ impl Sidebar {
             show_all: self.show_all.iter().copied().collect(),
             open_folders: self.open_folders.iter().cloned().collect(),
             collapsed_groups: self.collapsed_groups.iter().cloned().collect(),
+            width: (self.width != SIDEBAR_W).then_some(self.width),
         };
         now.expanded.sort_unstable();
         now.show_all.sort_unstable();
@@ -799,7 +816,10 @@ impl Render for Sidebar {
         let show_muted = prefs.show_muted_channels;
         self.drag_topics = prefs.drag_topics;
         let menu = self.render_menu(cx);
-        self.persist();
+        // Not on every frame of a drag (resizing writes once it's let go).
+        if !cx.has_active_drag() {
+            self.persist();
+        }
         let t = self.theme.clone();
         let sort_values: HashMap<StreamId, HashMap<TopicKey, f64>> =
             self.expanded.clone().into_iter().filter_map(|sid| Some((sid, self.sort_values(sid, cx)?))).collect();
@@ -1236,7 +1256,7 @@ impl Render for Sidebar {
             .gap_2()
             .h(px(48.))
             .flex_none()
-            .pl(px(crate::theme::TRAFFIC_LIGHTS_WIDTH))
+            .pl(px(crate::zoom::lights_inset()))
             .pr_3()
             .bg(t.sidebar)
             .border_b_1()
@@ -1259,13 +1279,23 @@ impl Render for Sidebar {
         // Toggling the rail widens or narrows the sidebar over 200ms; the rail stays drawn
         // while it slides out, clipped by the shrinking edge.
         let sliding = self.rail_toggled.is_some_and(|t| t.elapsed().as_millis() < 260);
+        let w = self.width;
+        let rail_w = if rail_open { 72. } else { 0. };
         let root = div()
+            .relative()
             .flex()
             .flex_col()
             .h_full()
             .flex_none()
             .overflow_hidden()
-            .w(px(if rail_open { 72. + SIDEBAR_W } else { SIDEBAR_W }))
+            .w(px(rail_w + w))
+            .on_drag_move::<Resize>(cx.listener(move |this, e: &DragMoveEvent<Resize>, _, cx| {
+                let to = (f32::from(e.event.position.x - e.bounds.origin.x) - rail_w).clamp(MIN_W, MAX_W).round();
+                if to != this.width {
+                    this.width = to;
+                    cx.notify();
+                }
+            }))
             .children(menu)
             .child(header)
             .child({
@@ -1283,7 +1313,7 @@ impl Render for Sidebar {
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .w(px(SIDEBAR_W))
+                        .w(px(w))
                         .h_full()
                         .bg(t.sidebar)
                         .child(
@@ -1331,11 +1361,33 @@ impl Render for Sidebar {
             } else {
                 row.into_any_element()
             }
-            });
+            })
+            // The right edge drags to resize; a double-click puts the default width back.
+            .child(
+                div()
+                    .id("sidebar-resize")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(5.))
+                    .occlude()
+                    .cursor_col_resize()
+                    .on_drag(Resize, |_, _, _, cx| cx.new(|_| NoGhost))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                            if e.click_count == 2 {
+                                this.width = SIDEBAR_W;
+                                cx.notify();
+                            }
+                        }),
+                    ),
+            );
         if !sliding {
             return root.into_any_element();
         }
-        let (from, to) = if rail_open { (SIDEBAR_W, 72. + SIDEBAR_W) } else { (72. + SIDEBAR_W, SIDEBAR_W) };
+        let (from, to) = if rail_open { (w, 72. + w) } else { (72. + w, w) };
         root.with_animation(
             SharedString::from(format!("rail-{rail_open}")),
             Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()),

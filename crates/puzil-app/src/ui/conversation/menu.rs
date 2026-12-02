@@ -162,6 +162,22 @@ impl Conversation {
                 })));
             actions += 2;
         }
+        // Muse: give this message to Muse as context, or have Muse edit its own reply.
+        if self.muse_can_edit(&info, cx) {
+            menu = menu.child(item("menu-muse-edit", "Ask Muse to edit…", "sparkles", false).on_click(cx.listener(move |this, _, w, cx| {
+                this.close_menu(cx);
+                this.composer.update(cx, |c, cx| c.start_muse_edit(id, w, cx));
+            })));
+            actions += 1;
+        }
+        if self.muse_can_ask_about(&info, cx) {
+            menu = menu.child(item("menu-muse-ask", "Ask Muse about this", "sparkles", false).on_click(cx.listener(move |this, _, w, cx| {
+                this.close_menu(cx);
+                let label = this.muse_context_label(id, cx);
+                this.composer.update(cx, |c, cx| c.add_muse_context(id, label, w, cx));
+            })));
+            actions += 1;
+        }
         if info.mine {
             menu = menu.child(item("menu-edit", "Edit message", "pencil", false).on_click(cx.listener(move |this, _, w, cx| {
                 this.close_menu(cx);

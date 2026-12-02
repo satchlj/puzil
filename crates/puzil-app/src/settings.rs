@@ -48,6 +48,10 @@ pub struct Prefs {
     pub onboarded: Option<bool>,
     /// The server that was showing last (its realm URL). App layer only.
     pub last_server: Option<String>,
+    /// The sidebar is hidden (⌘\\). App layer only.
+    pub sidebar_hidden: Option<bool>,
+    /// The window's zoom (⌘+ / ⌘−), 1 for actual size. App layer only.
+    pub zoom: Option<f32>,
 }
 
 /// Every setting resolved for one server.
@@ -181,6 +185,16 @@ impl Settings {
         }
         cx.notify();
     }
+}
+
+/// Whether the sidebar is hidden.
+pub fn sidebar_hidden(cx: &App) -> bool {
+    handle(cx).read(cx).file.app.sidebar_hidden.unwrap_or(false)
+}
+
+/// Hides or shows the sidebar, and remembers it.
+pub fn set_sidebar_hidden(hidden: bool, cx: &mut App) {
+    handle(cx).update(cx, |s, cx| s.update(&Scope::App, |p| p.sidebar_hidden = hidden.then_some(true), cx));
 }
 
 /// Applies what isn't read on demand: the clock and the motion preference.

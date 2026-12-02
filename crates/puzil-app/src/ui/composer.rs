@@ -5,7 +5,7 @@ use acorn_kit::keys::{FieldDown, FieldEscape, FieldTab, FieldUp};
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::{
-    component::input::{InputEvent, Textarea, TextareaState},
+    component::input::{InputEvent, Paste, Textarea, TextareaState},
     prelude::FluentBuilder as _,
     *,
 };
@@ -16,6 +16,8 @@ use puzil_zulip::{
 
 use super::conversation::Target;
 use crate::{icons, runtime::on_tokio, session::Session, theme::Theme};
+
+mod muse;
 
 
 #[derive(Clone, Copy)]
@@ -52,6 +54,8 @@ struct Completion {
 enum Mode {
     New,
     Edit { id: MessageId, loading: bool },
+    /// Taking an instruction for Muse to edit its reply `id` (see `muse.rs`).
+    MuseEdit { id: MessageId },
 }
 
 pub struct Composer {
@@ -68,6 +72,7 @@ pub struct Composer {
     error: Option<String>,
     /// Set while we replace the text ourselves, so the change isn't saved as a draft.
     quiet: bool,
+    muse: muse::MuseUi,
     _subs: Vec<Subscription>,
 }
 
@@ -80,7 +85,15 @@ impl Composer {
         // One line, as a textarea so misspellings can be underlined.
         let topic = matches!(target, Target::NewTopic(_))
             .then(|| cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 1).submit_on_enter(true).placeholder("Topic")));
-        let subs = vec![cx.subscribe_in(&input, window, Self::on_input)];
+        let mut subs = vec![cx.subscribe_in(&input, window, Self::on_input)];
+        if let Some(m) = session.read(cx).muse.clone() {
+            subs.push(cx.observe(&m, |_, _, cx| cx.notify()));
+        }
+        let hub = crate::math::hub(cx);
+        subs.push(cx.subscribe(&hub, |this: &mut Self, _, _: &crate::math::MathReady, cx| {
+            this.muse.clear_built();
+            cx.notify();
+        }));
         let spell = acorn_spell::Spell::new(&input, |c: &mut Self| &mut c.spell, &theme, window, cx);
         let topic_spell = topic.as_ref().map(|t| {
             acorn_spell::Spell::new(t, |c: &mut Self| c.topic_spell.as_mut().expect("topic field"), &theme, window, cx)
@@ -98,6 +111,7 @@ impl Composer {
             uploads: 0,
             error: None,
             quiet: false,
+            muse: muse::MuseUi::default(),
             _subs: subs,
         };
         if let Target::Conv(c) = &this.target
@@ -123,6 +137,7 @@ impl Composer {
 
     pub fn set_theme(&mut self, theme: Rc<Theme>, cx: &mut Context<Self>) {
         self.theme = theme;
+        self.muse.clear_built();
         cx.notify();
     }
 
@@ -201,11 +216,15 @@ impl Composer {
                 self.completion = None;
                 true
             }
-            (Key::Escape, None) if matches!(self.mode, Mode::Edit { .. }) => {
+            (Key::Escape, None) if self.muse.ask.is_some() => {
+                self.close_ask(window, cx);
+                true
+            }
+            (Key::Escape, None) if matches!(self.mode, Mode::Edit { .. } | Mode::MuseEdit { .. }) => {
                 self.cancel_edit(window, cx);
                 true
             }
-            (Key::Up, None) if matches!(self.mode, Mode::New) && empty => {
+            (Key::Up, None) if matches!(self.mode, Mode::New) && empty && self.muse.ask.is_none() => {
                 cx.emit(ComposerEvent::SelectLast);
                 true
             }
@@ -375,6 +394,10 @@ impl Composer {
         if content.trim().is_empty() || self.uploads > 0 {
             return;
         }
+        if let Mode::MuseEdit { id } = self.mode {
+            self.submit_muse_edit(id, content, window, cx);
+            return;
+        }
         let max = self.session.read(cx).state.realm.max_message_length.max(1) as usize;
         if content.chars().count() > max {
             self.error = Some(format!("Message is longer than {max} characters"));
@@ -392,7 +415,7 @@ impl Composer {
                 });
                 self.cancel_edit(window, cx);
             }
-            Mode::Edit { loading: true, .. } => {}
+            Mode::Edit { loading: true, .. } | Mode::MuseEdit { .. } => {}
             Mode::New => {
                 let (conv, topic) = match &self.target {
                     Target::Conv(c) => (c.clone(), self.session.read(cx).send_topic(c)),
@@ -417,9 +440,10 @@ impl Composer {
     /// Puts `header` (an Overlay reply or thread link) at the top of the message unless it
     /// is already there, sets the new topic's name if given, and focuses the text.
     pub fn prefill(&mut self, topic: Option<String>, header: String, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.mode, Mode::Edit { .. }) {
+        if matches!(self.mode, Mode::Edit { .. } | Mode::MuseEdit { .. }) {
             self.cancel_edit(window, cx);
         }
+        self.muse.ask = None;
         if let (Some(name), Some(input)) = (topic, &self.topic) {
             input.update(cx, |i, cx| i.set_value(name, window, cx));
         }
@@ -436,6 +460,7 @@ impl Composer {
 
     pub fn start_edit(&mut self, id: MessageId, window: &mut Window, cx: &mut Context<Self>) {
         self.session.update(cx, |s, cx| s.stop_composing(None, cx));
+        self.muse.ask = None;
         self.mode = Mode::Edit { id, loading: true };
         self.completion = None;
         self.set_text("", window, cx);
@@ -467,6 +492,10 @@ impl Composer {
     }
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.mode, Mode::MuseEdit { .. }) {
+            let p = Self::placeholder(&self.session, &self.target, cx);
+            self.input.update(cx, |i, cx| i.set_placeholder(p, window, cx));
+        }
         self.mode = Mode::New;
         let draft = match &self.target {
             Target::Conv(c) => self.session.read(cx).draft(c).unwrap_or_default(),
@@ -494,36 +523,64 @@ impl Composer {
     }
 
     fn upload(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        for path in paths {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+            self.upload_one(name, move || std::fs::read(&path).map_err(|e| e.to_string()), window, cx);
+        }
+    }
+
+    /// ⌘V with an image or copied files on the clipboard uploads them, as dropping them would;
+    /// text pastes as usual. The clipboard has text in it whenever there's any to paste.
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.input.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let Some(item) = cx.read_from_clipboard() else { return };
+        match item.entries().first() {
+            Some(ClipboardEntry::ExternalPaths(paths)) => {
+                let paths = paths.paths().to_vec();
+                cx.stop_propagation();
+                self.upload(paths, window, cx);
+            }
+            Some(ClipboardEntry::Image(image)) => {
+                let (name, bytes) = (format!("image.{}", image.format.extension()), image.bytes.clone());
+                cx.stop_propagation();
+                self.upload_one(name, move || Ok(bytes), window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn upload_one(
+        &mut self,
+        name: String,
+        load: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.session.read(cx).client.clone();
         let max = self.session.read(cx).state.realm.max_upload_mib as u64 * 1024 * 1024;
-        for path in paths {
-            self.uploads += 1;
-            let client = client.clone();
-            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
-            cx.spawn_in(window, async move |this, cx| {
-                let n = name.clone();
-                let r = on_tokio(async move {
-                    let bytes = tokio::task::spawn_blocking(move || std::fs::read(&path))
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .map_err(|e| e.to_string())?;
-                    if max > 0 && bytes.len() as u64 > max {
-                        return Err(format!("{n} is larger than the server's {} MiB limit", max / 1024 / 1024));
-                    }
-                    client.upload(&n, bytes, mime_for(&n)).await.map_err(|e| e.to_string())
-                })
-                .await;
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.uploads -= 1;
-                    match r {
-                        Ok(url) => this.input.update(cx, |i, cx| i.insert(format!("[{name}]({url}) "), window, cx)),
-                        Err(e) => this.error = Some(format!("Upload failed: {e}")),
-                    }
-                    cx.notify();
-                });
+        self.uploads += 1;
+        cx.spawn_in(window, async move |this, cx| {
+            let n = name.clone();
+            let r = on_tokio(async move {
+                let bytes = tokio::task::spawn_blocking(load).await.map_err(|e| e.to_string())??;
+                if max > 0 && bytes.len() as u64 > max {
+                    return Err(format!("{n} is larger than the server's {} MiB limit", max / 1024 / 1024));
+                }
+                client.upload(&n, bytes, mime_for(&n)).await.map_err(|e| e.to_string())
             })
-            .detach();
-        }
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.uploads -= 1;
+                match r {
+                    Ok(url) => this.input.update(cx, |i, cx| i.insert(format!("[{name}]({url}) "), window, cx)),
+                    Err(e) => this.error = Some(format!("Upload failed: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 }
@@ -564,6 +621,10 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
         let editing = matches!(self.mode, Mode::Edit { .. });
+        let muse_cards = self.render_muse_cards(window, cx);
+        let muse_ask = self.render_ask(cx);
+        let muse_edit = self.render_muse_edit_strip();
+        let muse_button = self.render_muse_button(cx);
         let images = self.session.read(cx).images.clone();
         let popup = self.completion.as_ref().map(|c| {
             let heading = match c.items.first() {
@@ -644,11 +705,14 @@ impl Render for Composer {
             .pb_6()
             .gap_1()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.upload(paths.paths().to_vec(), window, cx)))
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &FieldUp, w, cx| this.on_key(Key::Up, w, cx)))
             .on_action(cx.listener(|this, _: &FieldDown, w, cx| this.on_key(Key::Down, w, cx)))
             .on_action(cx.listener(|this, _: &FieldTab, w, cx| this.on_key(Key::Tab, w, cx)))
             .on_action(cx.listener(|this, _: &FieldEscape, w, cx| this.on_key(Key::Escape, w, cx)))
             .children(popup)
+            .children(muse_cards)
+            .children(muse_edit)
             .when(editing, |d| {
                 d.child(
                     div()
@@ -672,6 +736,7 @@ impl Render for Composer {
                     None => d.child(field),
                 }
             })
+            .children(muse_ask)
             .child(
                 div()
                     .flex()
@@ -705,7 +770,8 @@ impl Render for Composer {
                         d.child(
                             div().text_size(px(12.)).text_color(t.muted).mt(px(9.)).child(format!("Uploading {}…", self.uploads)),
                         )
-                    }),
+                    })
+                    .children(muse_button),
             )
     }
 }

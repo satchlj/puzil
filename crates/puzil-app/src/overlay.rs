@@ -131,6 +131,11 @@ impl Overlay {
         this
     }
 
+    /// Our token with the service, once signed in (Muse accepts it too).
+    pub fn token(&self) -> Option<String> {
+        self.session.as_ref().map(|s| s.token.clone())
+    }
+
     pub fn ready(&self) -> bool {
         self.status == Status::Ready
     }

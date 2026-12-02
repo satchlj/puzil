@@ -1017,7 +1017,7 @@ impl Render for ChannelSettings {
                     .items_center()
                     .gap_2()
                     .h(px(48.))
-                    .px_4()
+                    .pl(px(super::header_left(cx))).pr_4()
                     .flex_none()
                     .border_b_1()
                     .border_color(t.border)

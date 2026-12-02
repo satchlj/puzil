@@ -145,6 +145,9 @@ pub struct Session {
     pub images: Entity<crate::media::Images>,
     /// Iliad Overlay, on for the configured realms.
     pub overlay: Option<Entity<crate::overlay::Overlay>>,
+    /// Muse from the composer: where the overlay is on (it signs in with the overlay's
+    /// token), or with `PUZIL_MUSE_TOKEN` set.
+    pub muse: Option<Entity<crate::muse::Muse>>,
     registered_once: bool,
     /// Our Zulip settings as the server last sent them (`user_settings` from register),
     /// updated in place when we change one.
@@ -188,6 +191,8 @@ impl Session {
         let images = cx.new(|_| crate::media::Images::new(client.clone(), crate::accounts::data_dir().join("cache/media")));
         let overlay = (puzil_overlay::enabled_for(&account.realm) && !offline)
             .then(|| cx.new(|cx| crate::overlay::Overlay::new(client.clone(), account.user_id, cx)));
+        let muse = (overlay.is_some() || std::env::var_os("PUZIL_MUSE_TOKEN").is_some())
+            .then(|| cx.new(|cx| crate::muse::Muse::new(client.clone(), overlay.clone(), cx)));
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         if offline {
@@ -234,6 +239,7 @@ impl Session {
             emoji: Rc::new(Vec::new()),
             images,
             overlay,
+            muse,
             registered_once: false,
             user_settings: serde_json::Value::Null,
             typing: Typing::default(),
