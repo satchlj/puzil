@@ -31,7 +31,7 @@ use crate::{
     theme::Theme,
 };
 
-actions!(conversation, [CopySelection, SelectPrev, SelectNext, EditSelected, DeleteSelected, ClearSelection]);
+actions!(conversation, [CopySelection, SelectPrev, SelectNext, EditSelected, DeleteSelected, ClearSelection, AskMuse]);
 
 /// Keys for the message list once it has focus (↑ in an empty composer gives it focus):
 /// ↑/↓ move the selection, Enter edits our message, ⌫ deletes it, Esc goes back.
@@ -44,6 +44,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("backspace", DeleteSelected, ctx),
         KeyBinding::new("delete", DeleteSelected, ctx),
         KeyBinding::new("escape", ClearSelection, ctx),
+        // Ask Muse privately, from anywhere in the conversation (composer included).
+        KeyBinding::new(acorn_app::chord!("j"), AskMuse, Some("Conversation")),
     ]);
 }
 
@@ -77,6 +79,7 @@ pub enum ConversationEvent {
 mod menu;
 mod profile;
 mod overlay_ui;
+mod muse_ui;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Item {
@@ -153,6 +156,8 @@ pub struct Conversation {
     arrived: HashMap<MessageId, std::time::Instant>,
     /// Reactions we just added, and when (they pop in).
     reacted: HashMap<(MessageId, String), std::time::Instant>,
+    /// A once-a-second redraw runs while Muse edits a reply here.
+    muse_ticking: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -200,6 +205,9 @@ impl Conversation {
         if let Some(o) = &overlay {
             subs.push(cx.subscribe(o, |this, _, ch: &Rc<crate::overlay::OverlayChanged>, cx| this.on_overlay(ch, cx)));
         }
+        if let Some(m) = session.read(cx).muse.clone() {
+            subs.push(cx.subscribe(&m, |this, _, ch: &Rc<crate::muse::MuseChanged>, cx| this.on_muse(ch, cx)));
+        }
         let list = ListState::new(0, ListAlignment::Bottom, px(1000.));
         let new_marker = match &target {
             Target::Conv(c) => session.read(cx).unread_in(c).first().copied(),
@@ -244,6 +252,7 @@ impl Conversation {
             pending_reveal: None,
             arrived: HashMap::new(),
             reacted: HashMap::new(),
+            muse_ticking: false,
             _subs: subs,
         };
         let weak = cx.entity().downgrade();
@@ -855,7 +864,8 @@ impl Conversation {
             .items_center()
             .gap_3()
             .h(px(48.))
-            .px_4()
+            .pl(px(super::header_left(cx)))
+            .pr_4()
             .flex_none()
             // Opaque, so the shadow below shows only past its bottom edge.
             .bg(t.bg)
@@ -1208,7 +1218,8 @@ impl Conversation {
                 )
                 .child(div().flex_1().min_w_0().pl_1().child(c))
         });
-        let meta = self.meta_rows(&info, cx);
+        let mut meta = self.meta_rows(&info, cx);
+        meta.extend(self.muse_note(id, cx));
         let selection_bar = self.selection_bar(&info, &built, cx);
         let flashing = self.flashing == Some(id);
 
@@ -1587,6 +1598,7 @@ impl Render for Conversation {
         div()
             .key_context("Conversation")
             .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(|this, _: &AskMuse, window, cx| this.composer.update(cx, |c, cx| c.toggle_ask(window, cx))))
             .flex()
             .flex_col()
             .size_full()

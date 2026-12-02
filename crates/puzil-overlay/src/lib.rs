@@ -7,6 +7,8 @@
 //! and the service returns a token once its bot has seen who sent it. No Zulip credential
 //! ever goes to the service.
 
+pub mod muse;
+
 use std::{collections::HashMap, time::Duration};
 
 use puzil_zulip::{Client, client::Dest};

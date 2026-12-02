@@ -19,3 +19,9 @@ pub mod sidebar_menu;
 pub mod switcher;
 pub mod welcome;
 pub mod workspace;
+
+/// The left padding of a main view's 48px header: wider while the sidebar is hidden, to
+/// clear the window's traffic lights and the button that shows the sidebar again.
+pub fn header_left(cx: &gpui_kit::App) -> f32 {
+    if crate::settings::sidebar_hidden(cx) { crate::zoom::lights_inset() + 36. } else { 16. }
+}

@@ -6,7 +6,7 @@ use gpui_kit::{
     *,
 };
 
-use crate::ui::workspace::{OpenSearch, OpenSettings, QuickSwitch, ShowAbout};
+use crate::ui::workspace::{OpenSearch, OpenSettings, QuickSwitch, ShowAbout, ToggleSidebar};
 
 use acorn_app::window::{Hide, HideOthers, Minimize, ShowAll, Zoom};
 
@@ -47,6 +47,13 @@ pub fn install(cx: &mut App) {
             MenuItem::os_action("Copy", Copy, OsAction::Copy),
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Actual Size", crate::zoom::ActualSize),
+            MenuItem::action("Zoom In", crate::zoom::ZoomIn),
+            MenuItem::action("Zoom Out", crate::zoom::ZoomOut),
+            MenuItem::separator(),
+            MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
         ]),
         Menu::new("Go").items([MenuItem::action("Jump To…", QuickSwitch), MenuItem::action("Search…", OpenSearch)]),
         Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom)]),

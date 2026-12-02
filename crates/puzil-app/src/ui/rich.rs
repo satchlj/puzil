@@ -28,6 +28,9 @@ pub const UI_FONT: &str = "Figtree";
 /// Big headings (welcome, sign-in): wide and heavy, where Discord uses Ginto Nord.
 pub const DISPLAY_FONT: &str = "Unbounded";
 pub const MONO_FONT: &str = "JetBrains Mono";
+/// JetBrains Mono at 0.875 of the size asked (`tools/gen_inline_mono.py`), for code inside
+/// a line of text: a run can't change the line's size, and full-size mono looks too big.
+pub const INLINE_MONO_FONT: &str = "Puzil Inline Mono";
 const WJ: &str = "\u{2060}";
 
 pub enum AtomKind {
@@ -195,7 +198,7 @@ impl Builder {
                 if matches!(outcome, Some(None)) {
                     self.pending.push(key);
                 }
-                let mut r = run(0, font(MONO_FONT), fg);
+                let mut r = run(0, font(INLINE_MONO_FONT), fg);
                 r.background_color = Some(cx.theme.code_bg);
                 self.push(tex, r);
             }
@@ -222,7 +225,7 @@ impl Builder {
 }
 
 fn styled_font(base: &str, s: &Style, bold: bool) -> Font {
-    let mut f = font(if s.code { MONO_FONT } else { base });
+    let mut f = font(if s.code { INLINE_MONO_FONT } else { base });
     if s.bold || bold {
         f.weight = FontWeight::BOLD;
     }
