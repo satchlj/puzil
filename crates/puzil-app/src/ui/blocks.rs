@@ -283,6 +283,9 @@ pub struct RenderCtx {
     /// Attachments being downloaded.
     pub downloading: Rc<HashSet<String>>,
     pub on_badge: Option<Rc<dyn Fn(u64, usize, &mut Window, &mut App)>>,
+    /// Adds an Insert button, shown on hover, to each top-level quote; called with the
+    /// quote's position among them (Muse's answer card).
+    pub on_quote: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
 }
 
 impl BuiltMsg {
@@ -308,6 +311,7 @@ impl BuiltMsg {
     }
 
     pub fn render(&self, rc: &RenderCtx) -> Div {
+        let quotes = std::cell::Cell::new(0);
         div()
             .flex()
             .flex_col()
@@ -316,6 +320,10 @@ impl BuiltMsg {
             .children(self.blocks.iter().enumerate().map(|(i, b)| {
                 if i == 0 && self.reply.as_ref().is_some_and(|r| r.quote) && !rc.expanded.contains(&(rc.msg, QUOTE_KEY)) {
                     self.collapsed_quote(b, rc)
+                } else if let (BuiltBlock::Quote(_), Some(on)) = (b, &rc.on_quote) {
+                    let n = quotes.get();
+                    quotes.set(n + 1);
+                    self.insertable_quote(b, n, on.clone(), rc)
                 } else {
                     self.block(b, rc)
                 }
@@ -330,6 +338,45 @@ impl BuiltMsg {
                         .children(self.attachments.iter().map(|(name, href)| attachment_card(name, href, rc))),
                 )
             })
+    }
+
+    /// A quote with an Insert button over its top right corner while the pointer is on it.
+    fn insertable_quote(&self, b: &BuiltBlock, n: usize, on: Rc<dyn Fn(usize, &mut Window, &mut App)>, rc: &RenderCtx) -> AnyElement {
+        let t = &rc.theme;
+        let group = SharedString::from(format!("quote-{}-{n}", rc.msg));
+        div()
+            .relative()
+            .group(group.clone())
+            .rounded_r(px(6.))
+            .hover(|s| s.bg(t.bg_hover))
+            .child(self.block(b, rc))
+            .child(
+                div()
+                    .id(ElementId::named_usize(format!("quote-insert-{}", rc.msg), n))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(6.))
+                    .flex()
+                    .items_center()
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .px(px(7.))
+                            .py(px(1.))
+                            .rounded(px(5.))
+                            .bg(t.fg_strong)
+                            .text_color(t.bg)
+                            .text_size(px(11.))
+                            .line_height(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Insert"),
+                    )
+                    .on_click(move |_, w, cx| on(n, w, cx)),
+            )
+            .into_any_element()
     }
 
     /// A reply's quote of its parent, folded to one line; click to show it.

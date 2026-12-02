@@ -1,4 +1,4 @@
-//! Muse in the composer: ask Muse privately while drafting (⌘J, or the ✦ button), see the
+//! Muse in the composer: ask Muse privately while drafting (⌘J, or the Muse button), see the
 //! answer in a card above the draft, and insert it as a labelled spoiler. Also the mode
 //! for asking Muse to edit one of its replies. Nothing here sends a message.
 
@@ -40,7 +40,7 @@ pub(super) struct Ask {
 pub(super) struct MuseUi {
     pub ask: Option<Ask>,
     /// The label picked on each answer card (🔴 by default).
-    labels: HashMap<u64, Label>,
+    labels: HashMap<u64, Option<Label>>,
     /// Answer cards built for drawing, by request.
     built: RefCell<HashMap<u64, Rc<BuiltMsg>>>,
     /// Requests whose cards the user hid while Muse works.
@@ -71,7 +71,7 @@ impl Composer {
         }
     }
 
-    /// Whether the ✦ button shows, and whether it works here (topics only).
+    /// Whether the Muse button shows, and whether it works here (topics only).
     fn muse_button_state(&self, cx: &App) -> Option<bool> {
         self.muse_entity(cx)?;
         match &self.target {
@@ -81,7 +81,7 @@ impl Composer {
         }
     }
 
-    /// ⌘J and the ✦ button: open the question field, or close it again.
+    /// ⌘J and the Muse button: open the question field, or close it again.
     pub fn toggle_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.muse.ask.is_some() {
             self.close_ask(window, cx);
@@ -216,8 +216,21 @@ impl Composer {
         .detach();
     }
 
-    fn insert_answer(&mut self, local: u64, answer: String, window: &mut Window, cx: &mut Context<Self>) {
-        let label = self.muse.labels.get(&local).copied().unwrap_or_default();
+    /// Puts an answer, or one quote from it, into the draft: labelled, as a spoiler on lines of
+    /// its own; unlabelled, as plain text at the cursor (over the selection, if any). Inserting
+    /// the whole answer closes the card; a quote leaves it open for the next one.
+    fn insert_answer(&mut self, local: u64, answer: String, whole: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let done = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if whole {
+                this.dismiss(local, cx);
+            }
+            this.input.update(cx, |i, cx| i.focus(window, cx));
+            cx.notify();
+        };
+        let Some(label) = self.muse.labels.get(&local).copied().unwrap_or(Some(Label::default())) else {
+            self.input.update(cx, |i, cx| i.replace(answer.trim().to_string(), window, cx));
+            return done(self, window, cx);
+        };
         let name = {
             let s = self.session.read(cx);
             s.state.user_name(s.state.me)
@@ -236,8 +249,7 @@ impl Composer {
         };
         let trail = if after.is_empty() || after.starts_with('\n') { "\n" } else { "\n\n" };
         self.input.update(cx, |i, cx| i.replace(format!("{lead}{block}{trail}"), window, cx));
-        self.dismiss(local, cx);
-        self.input.update(cx, |i, cx| i.focus(window, cx));
+        done(self, window, cx);
     }
 
     fn dismiss(&mut self, local: u64, cx: &mut Context<Self>) {
@@ -250,7 +262,7 @@ impl Composer {
 
     // ---- Drawing ----
 
-    /// The ✦ button at the end of the composer.
+    /// The Muse (bot) button at the end of the composer.
     pub(super) fn render_muse_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let usable = self.muse_button_state(cx)?;
         let t = self.theme.clone();
@@ -262,21 +274,15 @@ impl Composer {
                 .id("muse-button")
                 .flex_none()
                 .mt(px(3.))
-                .h(px(28.))
-                .px_2()
+                .size(px(28.))
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap_1()
+                .justify_center()
                 .rounded(px(6.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if on { t.fg_strong } else { t.icon })
                 .when(on, |d| d.bg(t.bg_selected))
                 .when(usable, |d| d.cursor_pointer().hover(|s| s.bg(t.bg_hover)))
                 .when(!usable, |d| d.opacity(0.45))
-                .child(icons::icon("sparkles", 16., if on { t.fg_strong } else { t.icon }))
-                .child("Muse")
+                .child(icons::icon("bot-message-square", 16., if on { t.fg_strong } else { t.icon }))
                 .tooltip(move |_, cx| kit::tip(tip.clone(), tip_theme.clone(), cx))
                 .when(usable, |d| d.on_click(cx.listener(|this, _, window, cx| this.toggle_ask(window, cx))))
                 .into_any_element(),
@@ -331,12 +337,12 @@ impl Composer {
             .px_1()
             .text_size(px(12.))
             .text_color(t.muted)
-            .child(icons::icon("sparkles", 12., muse_color()))
-            .child(format!("Muse sees {}", sees.join(" · ")))
+            .child(icons::icon("bot-message-square", 12., muse_color()))
+            .child(format!("Muse sees {} · only you see the answer", sees.join(" · ")))
             .children(chips)
             .child(div().flex_1())
-            .child(keys_hint(&t, &[("Enter", "ask"), ("Esc", "back to your draft")]))
-            .child("· only you see the answer");
+            // One piece, so a narrow window moves it to its own line whole.
+            .child(keys_hint(&t, &[("Enter", "ask"), ("Esc", "back to your draft")]).flex_none());
         let field = div()
             .flex()
             .flex_row()
@@ -346,7 +352,7 @@ impl Composer {
             .bg(t.input_bg)
             .px_2p5()
             .py_1()
-            .child(div().mt(px(5.)).child(icons::icon("sparkles", 15., muse_color())))
+            .child(div().mt(px(5.)).child(icons::icon("bot-message-square", 15., muse_color())))
             .child(div().flex_1().min_w_0().child(Textarea::new(&a.input).appearance(false)));
         Some(div().flex().flex_col().gap_1().child(strip).child(field).into_any_element())
     }
@@ -366,7 +372,7 @@ impl Composer {
                 .px_1()
                 .text_size(px(12.))
                 .text_color(t.muted)
-                .child(icons::icon("sparkles", 12., muse_color()))
+                .child(icons::icon("bot-message-square", 12., muse_color()))
                 .child("Asking Muse to edit its reply: say what to change ·")
                 .child(keys_hint(t, &[("Enter", "send"), ("Esc", "cancel")]))
                 .into_any_element(),
@@ -422,7 +428,7 @@ impl Composer {
                 .child(if working {
                     div().size(px(8.)).rounded_full().bg(muse_color()).into_any_element()
                 } else {
-                    icons::icon("sparkles", 13., muse_color()).into_any_element()
+                    icons::icon("bot-message-square", 13., muse_color()).into_any_element()
                 })
                 .child(label)
                 .child(div().flex_1())
@@ -450,14 +456,16 @@ impl Composer {
             }
             Phase::Done => {
                 let answer = r.answer.clone().unwrap_or_default();
-                let label = self.muse.labels.get(&local).copied().unwrap_or_default();
+                let label = self.muse.labels.get(&local).copied().unwrap_or(Some(Label::default()));
                 let body = self.answer_body(r, window, cx);
                 let mut seg = kit::segments(&t);
-                for l in Label::ALL {
+                // Red, yellow and green, then unlabelled (plain text, for a fix to your own draft).
+                for (ix, l) in Label::ALL.into_iter().map(Some).chain([None]).enumerate() {
                     let tip_theme = t.clone();
+                    let (glyph, meaning) = l.map_or(("—", "Unlabeled: plain text, as your own"), |l| (l.glyph(), l.meaning()));
                     seg = seg.child(
-                        kit::segment(&t, ("muse-label", local as usize * 4 + l as usize), l.glyph(), l == label, true)
-                            .tooltip(move |_, cx| kit::tip(l.meaning(), tip_theme.clone(), cx))
+                        kit::segment(&t, ("muse-label", local as usize * 4 + ix), glyph, l == label, true)
+                            .tooltip(move |_, cx| kit::tip(meaning, tip_theme.clone(), cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.muse.labels.insert(local, l);
                                 cx.notify();
@@ -470,16 +478,19 @@ impl Composer {
                     .child(q)
                     .child(body)
                     .child(
+                        // Wraps in a narrow window rather than squeezing the label picker.
                         div()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .pt_1()
-                            .child(kit::primary(&t, ("muse-insert", local as usize), "Insert", !answer.is_empty()).on_click(cx.listener(
-                                move |this, _, window, cx| this.insert_answer(local, a1.clone(), window, cx),
-                            )))
-                            .child(seg)
+                            .child(
+                                kit::primary(&t, ("muse-insert", local as usize), if api::quotes(&answer).is_empty() { "Insert" } else { "Insert all" }, !answer.is_empty())
+                                    .on_click(cx.listener(move |this, _, window, cx| this.insert_answer(local, a1.clone(), true, window, cx))),
+                            )
+                            .child(seg.flex_none())
                             .child(kit::secondary(&t, ("muse-copy", local as usize), "Copy").on_click(cx.listener(move |_, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(a2.clone()))
                             })))
@@ -578,7 +589,19 @@ impl Composer {
                 })
                 .clone()
         };
+        // Each quote gets its own Insert, when the quotes found in the Markdown line up with
+        // the ones drawn.
+        let quotes = r.answer.as_deref().map(api::quotes).unwrap_or_default();
+        let drawn = built.blocks.iter().filter(|b| matches!(b, crate::ui::blocks::BuiltBlock::Quote(_))).count();
+        let on_quote = (!quotes.is_empty() && quotes.len() == drawn).then(|| {
+            let (me, local) = (cx.entity().downgrade(), r.local);
+            Rc::new(move |n: usize, w: &mut Window, cx: &mut App| {
+                let Some(q) = quotes.get(n).cloned() else { return };
+                me.update(cx, |this, cx| this.insert_answer(local, q, false, w, cx)).ok();
+            }) as Rc<dyn Fn(usize, &mut Window, &mut App)>
+        });
         let rc = RenderCtx {
+            on_quote,
             msg: 0,
             theme: t.clone(),
             selection: Rc::default(),

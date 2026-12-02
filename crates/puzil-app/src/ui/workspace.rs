@@ -621,6 +621,16 @@ impl Render for Workspace {
             .font_family(super::rich::UI_FONT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::quick_switch))
+            // Dragging the sidebar's edge: past its minimum width it hides, and dragging back
+            // out in the same gesture brings it back.
+            .on_drag_move::<super::sidebar::Resize>(cx.listener(|this, e: &DragMoveEvent<super::sidebar::Resize>, _, cx| {
+                let x = f32::from(e.event.position.x);
+                let hide = this.sidebar.update(cx, |s, cx| s.drag_edge_to(x, cx));
+                if hide != crate::settings::sidebar_hidden(cx) {
+                    crate::settings::set_sidebar_hidden(hide, cx);
+                    cx.notify();
+                }
+            }))
             .on_action(|_: &acorn_kit::edge_keys::EdgeUp, window, cx| acorn_kit::edge_keys::handle(false, window, cx))
             .on_action(|_: &acorn_kit::edge_keys::EdgeDown, window, cx| acorn_kit::edge_keys::handle(true, window, cx))
             .on_action(cx.listener(Self::open_search))
