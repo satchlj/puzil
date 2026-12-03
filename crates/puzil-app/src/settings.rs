@@ -241,37 +241,6 @@ pub fn set_sidebar_hidden(hidden: bool, cx: &mut App) {
     handle(cx).update(cx, |s, cx| s.update(&Scope::App, |p| p.sidebar_hidden = hidden.then_some(true), cx));
 }
 
-/// Adds or removes `emoji` from the hover reaction bar for `realm`. Writes to the server's
-/// layer when it already overrides quick reactions or when `emoji` is a custom realm emoji,
-/// otherwise updates the app-wide default.
-pub fn toggle_quick_reaction(realm: &str, emoji: QuickReaction, cx: &mut App) {
-    handle(cx).update(cx, |s, cx| {
-        let server_scope = Scope::Server(realm.to_string());
-        let use_server = s.layer(&server_scope).quick_reactions.is_some() || emoji.kind != "unicode_emoji";
-        let scope = if use_server { server_scope } else { Scope::App };
-        let mut list = s.resolve(Some(realm)).quick_reactions;
-        if let Some(i) = list.iter().position(|q| q.same(&emoji.kind, &emoji.code)) {
-            list.remove(i);
-        } else if list.len() < MAX_QUICK_REACTIONS {
-            list.push(emoji);
-        }
-        s.update(&scope, |p| p.quick_reactions = Some(list), cx);
-    });
-}
-
-/// Resets the hover reaction bar to the built-in defaults (dropping a server override if one
-/// exists, or clearing the app-wide override).
-pub fn reset_quick_reactions(realm: &str, cx: &mut App) {
-    handle(cx).update(cx, |s, cx| {
-        let server_scope = Scope::Server(realm.to_string());
-        if s.layer(&server_scope).quick_reactions.is_some() {
-            s.update(&server_scope, |p| p.quick_reactions = None, cx);
-        } else {
-            s.update(&Scope::App, |p| p.quick_reactions = None, cx);
-        }
-    });
-}
-
 /// Applies what isn't read on demand: the clock and the motion preference.
 pub fn apply_globals(e: &Effective, cx: &mut App) {
     CLOCK_24H.store(e.clock_24h, Ordering::Relaxed);

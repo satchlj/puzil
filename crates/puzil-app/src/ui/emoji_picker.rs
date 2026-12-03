@@ -1,6 +1,6 @@
 //! Reaction emoji picker: searches all Zulip Unicode and custom realm emojis, browses by
-//! category in a virtualized grid, and lets the user customize the hover reaction bar right
-//! from the picker (or jump to Settings → Messages).
+//! category in a virtualized grid, and links to Settings → Messages to customize the hover
+//! reaction bar.
 
 use std::{collections::HashSet, rc::Rc};
 
@@ -15,7 +15,7 @@ use crate::{
     icons,
     media::ImgState,
     session::{EmojiEntry, Session},
-    settings::{self, MAX_QUICK_REACTIONS, QuickReaction},
+    settings::QuickReaction,
     theme::Theme,
 };
 
@@ -44,8 +44,8 @@ pub enum EmojiPickerEvent {
 
 #[derive(Clone)]
 pub enum PickerMode {
-    /// Reacting to a message: highlights reactions we already put on it, and offers inline
-    /// customization of the hover bar (plus a link to Settings → Messages).
+    /// Reacting to a message: highlights reactions we already put on it, and links to
+    /// Settings → Messages to customize the hover reaction bar.
     React { my_reactions: HashSet<(String, String)> },
     /// Picking emojis for the hover bar in Settings: highlights emojis already in the list.
     Settings { allow_custom: bool, selected: Vec<QuickReaction> },
@@ -80,8 +80,6 @@ pub struct EmojiPicker {
     input: Entity<InputState>,
     scroll: UniformListScrollHandle,
     hovered: Option<Cell>,
-    /// True while editing the hover reaction bar inline inside the reaction picker.
-    editing_hover: bool,
     rows: Rc<Vec<Row>>,
     tabs: Vec<CategoryTab>,
     _subs: Vec<Subscription>,
@@ -113,10 +111,6 @@ impl EmojiPicker {
                 cx.notify();
             }),
             cx.observe(&images, |_, _, cx| cx.notify()),
-            cx.observe(&settings::handle(cx), |this, _, cx| {
-                this.rebuild_rows(cx);
-                cx.notify();
-            }),
         ];
         let mut picker = Self {
             session,
@@ -125,7 +119,6 @@ impl EmojiPicker {
             input,
             scroll: UniformListScrollHandle::new(),
             hovered: None,
-            editing_hover: false,
             rows: Rc::new(Vec::new()),
             tabs: Vec::new(),
             _subs: subs,
@@ -154,15 +147,6 @@ impl EmojiPicker {
     }
 
     fn pick_cell(&mut self, cell: Cell, cx: &mut Context<Self>) {
-        if self.editing_hover {
-            let realm = self.session.read(cx).account.realm.clone();
-            settings::toggle_quick_reaction(
-                &realm,
-                QuickReaction { name: cell.name, code: cell.code, kind: cell.kind },
-                cx,
-            );
-            return;
-        }
         cx.emit(EmojiPickerEvent::Picked(PickedEmoji { name: cell.name, code: cell.code, kind: cell.kind }));
     }
 
@@ -176,7 +160,6 @@ impl EmojiPicker {
     fn rebuild_rows(&mut self, cx: &App) {
         let query = self.input.read(cx).value().trim().to_string();
         let s = self.session.read(cx);
-        let realm = s.account.realm.clone();
         let allow_custom = self.allow_custom();
 
         let mut custom: Vec<Cell> = if allow_custom {
@@ -252,34 +235,6 @@ impl EmojiPicker {
             }));
             push_grid(&mut rows, matches);
         } else {
-            // Quick reactions at the top when reacting to a message.
-            if matches!(self.mode, PickerMode::React { .. }) {
-                let quick = settings::effective(cx, Some(&realm)).quick_reactions;
-                let quick_cells: Vec<Cell> = quick
-                    .into_iter()
-                    .filter_map(|q| {
-                        if q.kind == "unicode_emoji" {
-                            let glyph = q.glyph()?;
-                            Some(Cell { name: q.name, code: q.code, kind: q.kind, glyph: Some(glyph), img_url: None })
-                        } else {
-                            let re = s.state.realm_emoji.get(&q.code).filter(|e| !e.deactivated)?;
-                            Some(Cell {
-                                name: re.name.clone(),
-                                code: re.id.clone(),
-                                kind: q.kind,
-                                glyph: None,
-                                img_url: Some(re.source_url.clone()),
-                            })
-                        }
-                    })
-                    .collect();
-                if !quick_cells.is_empty() {
-                    tabs.push(CategoryTab { id: "tab-quick", glyph: "⭐", label: "Quick reactions", row: rows.len() });
-                    rows.push(Row::Header("Quick reactions"));
-                    push_grid(&mut rows, quick_cells);
-                }
-            }
-
             if !custom.is_empty() {
                 tabs.push(CategoryTab { id: "tab-custom", glyph: "✨", label: "Custom", row: rows.len() });
                 rows.push(Row::Header("Custom"));
@@ -297,6 +252,8 @@ impl EmojiPicker {
                     img_url: None,
                 });
             }
+            // Show smiley faces first, then hearts, then other emotion/celebration symbols.
+            buckets[0].sort_by_key(|c| smiley_order(&c.code));
             const CATS: [(&str, &str, &str); 7] = [
                 ("tab-smileys", "😀", "Smileys & emotion"),
                 ("tab-people", "👍", "People & gestures"),
@@ -306,8 +263,7 @@ impl EmojiPicker {
                 ("tab-objects", "💡", "Objects & symbols"),
                 ("tab-flags", "🏁", "Flags"),
             ];
-            for (i, ((id, glyph, label), cells)) in CATS.into_iter().zip(buckets).enumerate() {
-                let _ = i;
+            for ((id, glyph, label), cells) in CATS.into_iter().zip(buckets) {
                 if cells.is_empty() {
                     continue;
                 }
@@ -320,158 +276,24 @@ impl EmojiPicker {
         self.rows = Rc::new(rows);
         self.tabs = tabs;
     }
-
-    fn render_hover_editor(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme.clone();
-        let realm = self.session.read(cx).account.realm.clone();
-        let quick = settings::effective(cx, Some(&realm)).quick_reactions;
-        let is_default = quick == QuickReaction::defaults();
-        let count = quick.len();
-        let images = self.session.read(cx).images.clone();
-        let realm_emoji = self.session.read(cx).state.realm_emoji.clone();
-
-        let chips: Vec<_> = quick
-            .into_iter()
-            .enumerate()
-            .map(|(i, q)| {
-                let q_rm = q.clone();
-                let realm = realm.clone();
-                let tip = SharedString::from(format!(":{}: — click to remove", q.name));
-                let tt = t.clone();
-                let content: AnyElement = if q.kind == "unicode_emoji" {
-                    div().text_size(px(16.)).child(q.glyph().unwrap_or_else(|| format!(":{}:", q.name))).into_any_element()
-                } else if let Some(re) = realm_emoji.get(&q.code) {
-                    match images.update(cx, |im, cx| im.get(&re.source_url, cx)) {
-                        ImgState::Ready(im) => img(ImageSource::Render(im))
-                            .id(("hover-edit-img", i))
-                            .size(px(18.))
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                        _ => div().text_size(px(11.)).text_color(t.muted).child(format!(":{}:", q.name)).into_any_element(),
-                    }
-                } else {
-                    div().text_size(px(11.)).text_color(t.muted).child(format!(":{}:", q.name)).into_any_element()
-                };
-                div()
-                    .id(("hover-chip", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_0p5()
-                    .h(px(26.))
-                    .px_1p5()
-                    .rounded(px(6.))
-                    .bg(t.input_bg)
-                    .border_1()
-                    .border_color(t.border)
-                    .hover(|s| s.border_color(t.danger))
-                    .cursor_pointer()
-                    .child(content)
-                    .child(icons::icon("x", 11., t.faint))
-                    .tooltip(move |_, cx| super::kit::tip(tip.clone(), tt.clone(), cx))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        settings::toggle_quick_reaction(&realm, q_rm.clone(), cx);
-                    }))
-            })
-            .collect();
-
-        let realm_reset = realm.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .p_2()
-            .rounded(px(6.))
-            .bg(t.sidebar)
-            .border_1()
-            .border_color(t.divider)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.fg_strong)
-                            .child(format!("Hover bar ({count}/{MAX_QUICK_REACTIONS})")),
-                    )
-                    .when(!is_default, |d| {
-                        d.child(
-                            div()
-                                .id("hover-edit-reset")
-                                .text_color(t.muted)
-                                .cursor_pointer()
-                                .hover(|s| s.text_color(t.fg_strong).underline())
-                                .child("Reset")
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    settings::reset_quick_reactions(&realm_reset, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("hover-edit-settings")
-                            .text_color(t.link)
-                            .cursor_pointer()
-                            .hover(|s| s.underline())
-                            .child("Settings…")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(EmojiPickerEvent::OpenSettings))),
-                    )
-                    .child(
-                        div()
-                            .id("hover-edit-done")
-                            .px_2()
-                            .py_0p5()
-                            .rounded(px(4.))
-                            .bg(t.accent)
-                            .text_color(white())
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .child("Done")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.editing_hover = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(if count == 0 {
-                div().text_size(px(12.)).text_color(t.faint).child("No hover emojis. Click any emoji below to add it.")
-            } else {
-                div().flex().flex_row().flex_wrap().gap_1().children(chips)
-            })
-    }
 }
 
 impl Render for EmojiPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let realm = self.session.read(cx).account.realm.clone();
-        let active_set: HashSet<(String, String)> = if self.editing_hover {
-            settings::effective(cx, Some(&realm))
-                .quick_reactions
-                .into_iter()
-                .map(|q| (q.kind, q.code))
-                .collect()
-        } else {
-            match &self.mode {
-                PickerMode::React { my_reactions } => my_reactions.clone(),
-                PickerMode::Settings { selected, .. } => selected.iter().map(|q| (q.kind.clone(), q.code.clone())).collect(),
-            }
+        let active_set: HashSet<(String, String)> = match &self.mode {
+            PickerMode::React { my_reactions } => my_reactions.clone(),
+            PickerMode::Settings { selected, .. } => selected.iter().map(|q| (q.kind.clone(), q.code.clone())).collect(),
         };
         let active_set = Rc::new(active_set);
         let rows = self.rows.clone();
         let row_count = rows.len();
         let images = self.session.read(cx).images.clone();
         let is_react = matches!(self.mode, PickerMode::React { .. });
-        let editing_hover = self.editing_hover;
 
         let list_el: AnyElement = if row_count == 0 {
             div()
-                .h(px(120.))
+                .h(px(252.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -577,24 +399,43 @@ impl Render for EmojiPicker {
         let preview: AnyElement = match preview_cell {
             Some(c) => {
                 let lead: AnyElement = if let Some(g) = c.glyph {
-                    div().text_size(px(16.)).child(g).into_any_element()
+                    div()
+                        .size(px(20.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .text_size(px(16.))
+                        .line_height(px(20.))
+                        .child(g)
+                        .into_any_element()
                 } else if let Some(url) = c.img_url {
                     match images.update(cx, |im, cx| im.get(&url, cx)) {
-                        ImgState::Ready(im) => img(ImageSource::Render(im))
-                            .id("picker-preview-img")
-                            .size(px(16.))
-                            .object_fit(ObjectFit::Contain)
+                        ImgState::Ready(im) => div()
+                            .size(px(20.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                img(ImageSource::Render(im))
+                                    .id("picker-preview-img")
+                                    .size(px(16.))
+                                    .object_fit(ObjectFit::Contain),
+                            )
                             .into_any_element(),
-                        _ => div().into_any_element(),
+                        _ => div().size(px(20.)).flex_none().into_any_element(),
                     }
                 } else {
-                    div().into_any_element()
+                    div().size(px(20.)).flex_none().into_any_element()
                 };
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_1p5()
+                    .h_full()
                     .min_w_0()
                     .child(lead)
                     .child(
@@ -604,15 +445,21 @@ impl Render for EmojiPicker {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_size(px(12.))
+                            .line_height(px(16.))
                             .text_color(t.muted)
                             .child(format!(":{}:", c.name)),
                     )
                     .into_any_element()
             }
             None => div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .text_size(px(12.))
+                .line_height(px(16.))
                 .text_color(t.faint)
-                .child(if editing_hover { "Click emojis to add or remove" } else { "Pick an emoji" })
+                .child("Pick an emoji")
                 .into_any_element(),
         };
 
@@ -656,16 +503,10 @@ impl Render for EmojiPicker {
             .bg(t.popover)
             .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_action(cx.listener(|this, _: &FieldEscape, _, cx| {
-                if this.editing_hover {
-                    this.editing_hover = false;
-                    cx.notify();
-                } else {
-                    cx.emit(EmojiPickerEvent::Dismiss);
-                }
+            .on_action(cx.listener(|_, _: &FieldEscape, _, cx| {
+                cx.emit(EmojiPickerEvent::Dismiss);
             }))
             .child(Input::new(&self.input))
-            .when(editing_hover, |d| d.child(self.render_hover_editor(cx)))
             .children(tabs_bar)
             .child(list_el)
             .child(
@@ -674,15 +515,18 @@ impl Render for EmojiPicker {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .pt_1p5()
+                    .h(px(30.))
+                    .flex_none()
+                    .pt_1()
                     .border_t_1()
                     .border_color(t.divider)
-                    .child(div().flex_1().min_w_0().child(preview))
-                    .when(is_react && !editing_hover, |d| {
+                    .child(div().flex_1().min_w_0().h_full().flex().items_center().child(preview))
+                    .when(is_react, |d| {
                         let tt = t.clone();
                         d.child(
                             div()
                                 .id("picker-customize-hover")
+                                .flex_none()
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -691,17 +535,18 @@ impl Render for EmojiPicker {
                                 .py_0p5()
                                 .rounded(px(5.))
                                 .cursor_pointer()
+                                .whitespace_nowrap()
                                 .text_size(px(12.))
+                                .line_height(px(16.))
                                 .text_color(t.muted)
                                 .hover(|s| s.bg(t.bg_selected).text_color(t.fg_strong))
                                 .child(icons::icon("settings-2", 13., t.icon))
                                 .child("Hover bar")
                                 .tooltip(move |_, cx| {
-                                    super::kit::tip("Choose default hover reactions", tt.clone(), cx)
+                                    super::kit::tip("Customize hover reactions in Settings", tt.clone(), cx)
                                 })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.editing_hover = true;
-                                    cx.notify();
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(EmojiPickerEvent::OpenSettings);
                                 })),
                         )
                     }),
@@ -742,6 +587,24 @@ fn match_tier(e: &EmojiEntry, q_norm: &str, q_glyph: &str) -> Option<u8> {
         return Some(4);
     }
     None
+}
+
+/// Ordering within Smileys & emotion: classic faces first, then newer faces, then hearts,
+/// then celebration and other emotion symbols.
+fn smiley_order(code: &str) -> (u8, u32) {
+    let first = code.split('-').next().and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0);
+    let group = match first {
+        0x1F600..=0x1F644 => 0,
+        0x1F910..=0x1F917 | 0x1F920..=0x1F92F | 0x1F970..=0x1F97A | 0x1FAE0..=0x1FAEF | 0x2639..=0x263A => 1,
+        0x2763..=0x2764
+        | 0x1F493..=0x1F49F
+        | 0x1F5A4
+        | 0x1F90D..=0x1F90E
+        | 0x1F9E1
+        | 0x1FA75..=0x1FA77 => 2,
+        _ => 3,
+    };
+    (group, first)
 }
 
 /// Maps a Zulip hex emoji code's first scalar to one of 7 browsing categories:
