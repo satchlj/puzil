@@ -74,6 +74,8 @@ pub enum ConversationEvent {
     ChannelSettings(puzil_zulip::types::StreamId),
     /// Open the quick switcher with these people picked, to add more (a DM's Add people).
     AddPeople(Vec<puzil_zulip::types::UserId>),
+    /// Open Settings at the given section.
+    OpenSettings(super::settings_view::Section),
 }
 
 mod menu;
@@ -126,8 +128,8 @@ pub struct Conversation {
     /// The profile card's message box, and whether a message went out from it.
     profile_input: Option<(Entity<gpui_kit::component::input::InputState>, Subscription)>,
     profile_sent: bool,
-    /// The reaction picker opened from a reaction row's add button.
-    picker: Option<(MessageId, Point<Pixels>)>,
+    /// The reaction picker opened from a hover toolbar, reaction row, or message menu.
+    picker: Option<(MessageId, Point<Pixels>, Entity<super::emoji_picker::EmojiPicker>, Subscription)>,
     /// Set by Mark unread: stop marking messages read until the conversation is reopened.
     read_paused: bool,
     /// The message whose toolbar the pointer is on. The toolbar sticks out above its
@@ -277,7 +279,10 @@ impl Conversation {
         self.theme = theme.clone();
         self.built.borrow_mut().clear();
         self.list.remeasure();
-        self.composer.update(cx, |c, cx| c.set_theme(theme, cx));
+        self.composer.update(cx, |c, cx| c.set_theme(theme.clone(), cx));
+        if let Some((_, _, picker, _)) = &self.picker {
+            picker.update(cx, |p, cx| p.set_theme(theme, cx));
+        }
         cx.notify();
     }
 
@@ -468,8 +473,17 @@ impl Conversation {
         };
         let reactions = self.overlay.as_ref().and_then(|o| o.read(cx).inline.get(&m.id).cloned()).unwrap_or_default();
         let inline = covered.then(|| blocks::Inline { html: &m.content, reactions: &reactions });
-        let b =
-            Rc::new(blocks::build(&MessageAst::from_html(&m.content), &self.theme, me, Some(&self.math), Some(&lookup), inline));
+        let s = self.session.read(cx);
+        let anim_fmt = s.state.realm.animated_thumbnail();
+        let b = Rc::new(blocks::build(
+            &MessageAst::from_html(&m.content),
+            &self.theme,
+            me,
+            Some(&self.math),
+            Some(&lookup),
+            inline,
+            anim_fmt,
+        ));
         self.built.borrow_mut().insert(m.id, b.clone());
         b
     }
@@ -1111,7 +1125,7 @@ impl Conversation {
         let mine = m.sender_id == me;
         let edited = m.last_edit_timestamp.is_some();
         let ts = m.timestamp;
-        let reactions = reaction_chips(m, me, &s.state.users);
+        let reactions = reaction_chips(m, me, &s.state.users, &s.state.realm_emoji);
         let hovered = self.hovered == Some(id) || self.bar_hovered == Some(id);
         let kb_selected = self.kb_selected == Some(id) && self.list_focused;
 
@@ -1334,6 +1348,18 @@ impl Conversation {
                                         let (name, code, kind, mine) = (r.name.clone(), r.code.clone(), r.kind.clone(), r.mine);
                                         let popped = self.reacted.get(&(id, r.code.clone())).is_some_and(|t| t.elapsed().as_millis() < 1500);
                                         let (tip, tip_theme) = (SharedString::from(r.who.clone()), t.clone());
+                                        let glyph_el: AnyElement = if let Some(url) = &r.img_url {
+                                            match self.images.update(cx, |im, cx| im.get(url, cx)) {
+                                                ImgState::Ready(im) => img(ImageSource::Render(im))
+                                                    .id(ElementId::named_usize(format!("react-img-{id}"), i))
+                                                    .size(px(16.))
+                                                    .object_fit(ObjectFit::Contain)
+                                                    .into_any_element(),
+                                                _ => div().text_size(px(12.)).text_color(t.muted).child(r.label).into_any_element(),
+                                            }
+                                        } else {
+                                            div().child(r.label).into_any_element()
+                                        };
                                         let chip = div()
                                             .id(ElementId::named_usize(format!("react-{id}"), i))
                                             .flex()
@@ -1349,7 +1375,7 @@ impl Conversation {
                                             .hover(|s| s.border_color(if r.mine { t.reaction_mine_border } else { t.faint }))
                                             .cursor_pointer()
                                             .text_size(px(15.))
-                                            .child(r.label)
+                                            .child(glyph_el)
                                             // A lone reaction needs no count.
                                             .when(r.count > 1, |d| {
                                                 d.child(
@@ -1387,9 +1413,13 @@ impl Conversation {
                                         .hover(|s| s.border_color(t.faint))
                                         .cursor_pointer()
                                         .child(icons::icon("face-slightly-smiling-plus", 18., t.icon))
-                                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                        .tooltip({
+                                            let tt = t.clone();
+                                            move |_, cx| super::kit::tip("Add reaction", tt.clone(), cx)
+                                        })
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                                             cx.stop_propagation();
-                                            this.open_picker(id, e.position, cx)
+                                            this.open_picker(id, e.position, window, cx)
                                         })),
                                 ))
                             })
@@ -1413,6 +1443,7 @@ impl Conversation {
 
 struct Chip {
     label: String,
+    img_url: Option<String>,
     /// "You, Ann and Bo reacted with :tada:".
     who: String,
     name: String,
@@ -1422,7 +1453,12 @@ struct Chip {
     mine: bool,
 }
 
-fn reaction_chips(m: &Message, me: u64, users: &HashMap<u64, puzil_zulip::types::User>) -> Vec<Chip> {
+fn reaction_chips(
+    m: &Message,
+    me: u64,
+    users: &HashMap<u64, puzil_zulip::types::User>,
+    realm_emoji: &HashMap<String, puzil_zulip::types::RealmEmoji>,
+) -> Vec<Chip> {
     let mut out: Vec<Chip> = Vec::new();
     // Who reacted, per chip.
     let mut people: Vec<Vec<u64>> = Vec::new();
@@ -1435,8 +1471,12 @@ fn reaction_chips(m: &Message, me: u64, users: &HashMap<u64, puzil_zulip::types:
             }
             None => {
                 people.push(vec![r.user_id]);
+                let img_url = (r.reaction_type != "unicode_emoji")
+                    .then(|| realm_emoji.get(&r.emoji_code).map(|e| e.source_url.clone()))
+                    .flatten();
                 out.push(Chip {
                     who: String::new(),
+                    img_url,
                     label: match r.reaction_type.as_str() {
                         "unicode_emoji" => {
                             puzil_render::ast::emoji_glyph(&r.emoji_code).unwrap_or_else(|| format!(":{}:", r.emoji_name))

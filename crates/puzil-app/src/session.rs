@@ -109,6 +109,16 @@ pub struct EmojiName {
     pub glyph: String,
 }
 
+/// One Unicode emoji from Zulip's emoji table, deduplicated by code with its canonical name
+/// and all searchable aliases.
+#[derive(Debug, Clone)]
+pub struct EmojiEntry {
+    pub name: String,
+    pub names: Vec<String>,
+    pub code: String,
+    pub glyph: String,
+}
+
 pub struct Session {
     pub account: Account,
     pub client: Client,
@@ -142,6 +152,8 @@ pub struct Session {
     read_queue: BTreeSet<MessageId>,
     read_flush: Option<Task<()>>,
     pub emoji: Rc<Vec<EmojiName>>,
+    pub emoji_catalog: Rc<Vec<EmojiEntry>>,
+    emoji_url: Option<String>,
     pub images: Entity<crate::media::Images>,
     /// Iliad Overlay, on for the configured realms.
     pub overlay: Option<Entity<crate::overlay::Overlay>>,
@@ -213,7 +225,7 @@ impl Session {
             }
         });
         let typing_out = (!offline).then(|| typing_sender(client.clone()));
-        Self {
+        let mut s = Self {
             account,
             client,
             state,
@@ -237,6 +249,8 @@ impl Session {
             read_queue: BTreeSet::new(),
             read_flush: None,
             emoji: Rc::new(Vec::new()),
+            emoji_catalog: Rc::new(Vec::new()),
+            emoji_url: None,
             images,
             overlay,
             muse,
@@ -251,7 +265,9 @@ impl Session {
             typing_idle: None,
             typing_out,
             _sync: sync,
-        }
+        };
+        s.load_emoji(cx);
+        s
     }
 
     fn apply_updates(&mut self, batch: Vec<Update>, cx: &mut Context<Self>) {
@@ -1111,20 +1127,76 @@ impl Session {
 
     fn load_emoji(&mut self, cx: &mut Context<Self>) {
         let Some(url) = self.state.realm.emoji_data_url.clone() else { return };
+        if self.emoji_url.as_deref() == Some(url.as_str()) && !self.emoji_catalog.is_empty() {
+            return;
+        }
+        self.emoji_url = Some(url.clone());
+        let cache = crate::accounts::data_dir()
+            .join("cache/emoji")
+            .join(format!("{}.json", blake3::hash(url.as_bytes()).to_hex()));
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let Ok(v) = on_tokio(async move { client.public_json(&url).await }).await else { return };
-            let mut out = Vec::new();
-            if let Some(map) = v["code_to_names"].as_object() {
-                for (code, names) in map {
-                    let Some(glyph) = puzil_render::ast::emoji_glyph(code) else { continue };
-                    for n in names.as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
-                        out.push(EmojiName { name: n.to_string(), glyph: glyph.clone() });
+            let cached = cx
+                .background_spawn({
+                    let cache = cache.clone();
+                    async move {
+                        std::fs::read_to_string(&cache)
+                            .ok()
+                            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                     }
+                })
+                .await;
+            let v = match cached {
+                Some(v) => v,
+                None => {
+                    let Ok(v) = on_tokio(async move { client.public_json(&url).await }).await else { return };
+                    if let Ok(text) = serde_json::to_string(&v) {
+                        cx.background_spawn(async move {
+                            if let Some(dir) = cache.parent() {
+                                let _ = std::fs::create_dir_all(dir);
+                            }
+                            let _ = std::fs::write(&cache, text);
+                        })
+                        .detach();
+                    }
+                    v
                 }
-            }
-            out.sort_by(|a, b| a.name.cmp(&b.name));
-            let _ = this.update(cx, |s, _| s.emoji = Rc::new(out));
+            };
+            let (out, catalog) = cx
+                .background_spawn(async move {
+                    let mut out = Vec::new();
+                    let mut catalog = Vec::new();
+                    if let Some(map) = v["code_to_names"].as_object() {
+                        for (code, names) in map {
+                            let Some(glyph) = puzil_render::ast::emoji_glyph(code) else { continue };
+                            let list: Vec<String> = names
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|n| n.as_str())
+                                .map(str::to_string)
+                                .collect();
+                            let Some(primary) = list.first().cloned() else { continue };
+                            for n in &list {
+                                out.push(EmojiName { name: n.clone(), glyph: glyph.clone() });
+                            }
+                            catalog.push(EmojiEntry {
+                                name: primary,
+                                names: list.into_iter().map(|n| n.to_lowercase()).collect(),
+                                code: code.clone(),
+                                glyph,
+                            });
+                        }
+                    }
+                    out.sort_by(|a, b| a.name.cmp(&b.name));
+                    (out, catalog)
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.emoji = Rc::new(out);
+                s.emoji_catalog = Rc::new(catalog);
+                cx.notify();
+            });
         })
         .detach();
     }

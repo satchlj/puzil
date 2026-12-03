@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -15,9 +15,15 @@ use puzil_zulip::Client;
 
 use crate::runtime::on_tokio;
 
-/// Bytes of decoded pixels kept in memory; the oldest images are dropped past this (elements
-/// still showing them keep their own reference, and the disk cache makes reloads cheap).
-const MAX_DECODED_BYTES: usize = 64 << 20;
+/// Bytes of decoded pixels kept in memory; the least-recently-used images are dropped past
+/// this (elements still showing them keep their own reference, and the disk cache makes
+/// reloads cheap). Sized so several animated images on screen don't evict one another.
+const MAX_DECODED_BYTES: usize = 192 << 20;
+
+/// Minimum frame delay before we substitute the browser default (100 ms); many GIFs encode
+/// 0 ms or 10 ms expecting 10 fps rather than display refresh rate.
+const MIN_FRAME_DELAY: Duration = Duration::from_millis(20);
+const DEFAULT_FRAME_DELAY_MS: u32 = 100;
 
 /// A failed image is asked for again after this (a network blip at launch shouldn't leave
 /// broken images until restart).
@@ -48,6 +54,16 @@ impl Fit {
         match self {
             Fit::Avatar => Some((192, 192)),
             Fit::Inline => Some((960, 640)),
+            Fit::Full => None,
+        }
+    }
+
+    /// Cap for multi-frame animations: 1× inline display size keeps memory and GPU upload
+    /// cost 4× smaller while staying sharp for animated GIFs and WebPs.
+    fn animated_max(self) -> Option<(u32, u32)> {
+        match self {
+            Fit::Avatar => Some((192, 192)),
+            Fit::Inline => Some((480, 320)),
             Fit::Full => None,
         }
     }
@@ -135,7 +151,17 @@ impl Images {
                     self.decoded_bytes -= n;
                 }
             }
-            Some(s) => return s.clone(),
+            Some(s) => {
+                let s = s.clone();
+                if matches!(s, ImgState::Ready(_))
+                    && self.order.back().is_some_and(|(k, _)| *k != key)
+                    && let Some(i) = self.order.iter().position(|(k, _)| *k == key)
+                    && let Some(entry) = self.order.remove(i)
+                {
+                    self.order.push_back(entry);
+                }
+                return s;
+            }
             None => {}
         }
         self.map.insert(key, ImgState::Loading);
@@ -244,7 +270,7 @@ impl Images {
                 }
             };
             let decoded = match bytes {
-                Ok(b) => cx.background_spawn(async move { decode(&b, fit.max()) }).await,
+                Ok(b) => cx.background_spawn(async move { decode(&b, fit.max(), fit.animated_max()) }).await,
                 Err(e) => Err(e),
             };
             let _ = this.update(cx, |this, cx| {
@@ -309,42 +335,62 @@ impl Images {
     }
 }
 
-/// Bytes → BGRA frames no larger than `max` (aspect kept, never enlarged), whether the image
-/// is a generated identicon, and how flat its colours are (see `acorn_avatar::flatness`),
-/// both judged on the original. GIFs keep their animation frames.
-fn decode(bytes: &[u8], max: Option<(u32, u32)>) -> Result<(RenderImage, bool, f32), String> {
-    use image::AnimationDecoder;
-    let fmt = image::guess_format(bytes).map_err(|e| e.to_string())?;
-    // Each frame is shrunk to fit as it's decoded, so a long GIF never holds all its frames
-    // at full size at once.
-    let shrink = |f: image::Frame| -> image::Frame {
-        let Some((mw, mh)) = max else { return f };
-        let (w, h) = f.buffer().dimensions();
-        if w <= mw && h <= mh {
-            return f;
-        }
+/// Normalizes zero or sub-20ms frame delays to 100ms (matching browsers), and shrinks a
+/// frame to fit within `max` while keeping aspect ratio.
+fn finish_frame(f: image::Frame, max: Option<(u32, u32)>, normalize_delay: bool) -> image::Frame {
+    let delay = if normalize_delay && Duration::from(f.delay()) < MIN_FRAME_DELAY {
+        image::Delay::from_numer_denom_ms(DEFAULT_FRAME_DELAY_MS, 1)
+    } else {
+        f.delay()
+    };
+    let (w, h) = f.buffer().dimensions();
+    if let Some((mw, mh)) = max
+        && (w > mw || h > mh)
+    {
         let scale = (mw as f64 / w as f64).min(mh as f64 / h as f64);
         let (nw, nh) = (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1));
-        let (left, top, delay) = (f.left(), f.top(), f.delay());
         let small = image::imageops::resize(f.buffer(), nw, nh, image::imageops::FilterType::CatmullRom);
-        image::Frame::from_parts(small, left, top, delay)
-    };
+        return image::Frame::from_parts(small, 0, 0, delay);
+    }
+    let (left, top) = (f.left(), f.top());
+    image::Frame::from_parts(f.into_buffer(), left, top, delay)
+}
+
+/// Bytes → BGRA frames no larger than `max` (aspect kept, never enlarged), whether the image
+/// is a generated identicon, and how flat its colours are (see `acorn_avatar::flatness`),
+/// both judged on the original. GIFs and animated WebPs keep their animation frames.
+fn decode(bytes: &[u8], max: Option<(u32, u32)>, anim_max: Option<(u32, u32)>) -> Result<(RenderImage, bool, f32), String> {
+    use image::AnimationDecoder;
+    let fmt = image::guess_format(bytes).map_err(|e| e.to_string())?;
     let mut frames: smallvec::SmallVec<[image::Frame; 1]> = smallvec::SmallVec::new();
     // Judged on the original (first) frame.
     let mut judged = None;
     if fmt == image::ImageFormat::Gif {
         let dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        // Each frame is shrunk to fit as it's decoded, so a long GIF never holds all its
+        // frames at full size at once.
         for f in dec.into_frames().flatten().take(MAX_FRAMES) {
             if judged.is_none() {
                 judged = Some((acorn_avatar::looks_generated(f.buffer()), acorn_avatar::flatness(f.buffer())));
             }
-            frames.push(shrink(f));
+            frames.push(finish_frame(f, anim_max, true));
+        }
+    } else if fmt == image::ImageFormat::WebP {
+        let mut dec = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        if dec.has_animation() {
+            let _ = dec.set_background_color(image::Rgba([0, 0, 0, 0]));
+            for f in dec.into_frames().flatten().take(MAX_FRAMES) {
+                if judged.is_none() {
+                    judged = Some((acorn_avatar::looks_generated(f.buffer()), acorn_avatar::flatness(f.buffer())));
+                }
+                frames.push(finish_frame(f, anim_max, true));
+            }
         }
     }
     if frames.is_empty() {
         let img = image::load_from_memory_with_format(bytes, fmt).map_err(|e| e.to_string())?.into_rgba8();
         judged = Some((acorn_avatar::looks_generated(&img), acorn_avatar::flatness(&img)));
-        frames.push(shrink(image::Frame::new(img)));
+        frames.push(finish_frame(image::Frame::new(img), max, false));
     }
     let (generated, flat) = match judged {
         Some((g, f)) if frames.len() == 1 => (g, f),
@@ -356,6 +402,35 @@ fn decode(bytes: &[u8], max: Option<(u32, u32)>) -> Result<(RenderImage, bool, f
         }
     }
     Ok((RenderImage::new(frames), generated, flat))
+}
+
+/// The current animation frame for a manually painted `RenderImage` (custom emoji atoms).
+/// Requests the next animation frame while the window is active and motion isn't reduced.
+pub fn animation_frame(img: &RenderImage, window: &Window, cx: &App) -> usize {
+    let n = img.frame_count();
+    if n <= 1 || cx.reduce_motion() {
+        return 0;
+    }
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    let epoch = *EPOCH.get_or_init(Instant::now);
+    let total_ms: u128 = (0..n).map(|i| Duration::from(img.delay(i)).as_millis().max(20)).sum();
+    if total_ms == 0 {
+        return 0;
+    }
+    let mut t = epoch.elapsed().as_millis() % total_ms;
+    let mut frame = 0;
+    for i in 0..n {
+        let d = Duration::from(img.delay(i)).as_millis().max(20);
+        if t < d {
+            frame = i;
+            break;
+        }
+        t -= d;
+    }
+    if window.is_window_active() {
+        window.request_animation_frame();
+    }
+    frame
 }
 
 /// Deletes the oldest cached images once the cache passes `CACHE_MAX`, down to `CACHE_KEEP`.
@@ -406,7 +481,7 @@ mod tests {
         let mut png = Vec::new();
         let img = image::RgbaImage::from_pixel(2, 1, image::Rgba([255, 0, 0, 255]));
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        let (r, generated, _) = super::decode(&png, None).unwrap();
+        let (r, generated, _) = super::decode(&png, None, None).unwrap();
         assert_eq!(&r.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255], "red becomes BGRA");
         assert!(!generated, "too small to judge as an identicon");
     }
@@ -419,9 +494,37 @@ mod tests {
             out
         };
         let size = |r: &gpui_kit::RenderImage| (r.size(0).width.0, r.size(0).height.0);
-        assert_eq!(size(&super::decode(&png(2600, 2000), super::Fit::Inline.max()).unwrap().0), (832, 640));
-        assert_eq!(size(&super::decode(&png(500, 500), super::Fit::Avatar.max()).unwrap().0), (192, 192));
-        assert_eq!(size(&super::decode(&png(100, 50), super::Fit::Inline.max()).unwrap().0), (100, 50));
-        assert_eq!(size(&super::decode(&png(2600, 2000), super::Fit::Full.max()).unwrap().0), (2600, 2000));
+        assert_eq!(size(&super::decode(&png(2600, 2000), super::Fit::Inline.max(), super::Fit::Inline.animated_max()).unwrap().0), (832, 640));
+        assert_eq!(size(&super::decode(&png(500, 500), super::Fit::Avatar.max(), super::Fit::Avatar.animated_max()).unwrap().0), (192, 192));
+        assert_eq!(size(&super::decode(&png(100, 50), super::Fit::Inline.max(), super::Fit::Inline.animated_max()).unwrap().0), (100, 50));
+        assert_eq!(size(&super::decode(&png(2600, 2000), super::Fit::Full.max(), super::Fit::Full.animated_max()).unwrap().0), (2600, 2000));
+    }
+
+    #[test]
+    fn decodes_animated_gif_and_normalizes_zero_delay() {
+        let mut gif = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut gif);
+            let f0 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(0, 1),
+            );
+            let f1 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 0, 255, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(50, 1),
+            );
+            enc.encode_frames([f0, f1]).unwrap();
+        }
+        let (r, generated, _) = super::decode(&gif, super::Fit::Inline.max(), super::Fit::Inline.animated_max()).unwrap();
+        assert_eq!(r.frame_count(), 2);
+        assert!(!generated);
+        assert_eq!(std::time::Duration::from(r.delay(0)), std::time::Duration::from_millis(100));
+        assert_eq!(std::time::Duration::from(r.delay(1)), std::time::Duration::from_millis(50));
+        assert_eq!(&r.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255], "frame 0 red -> BGRA");
+        assert_eq!(&r.as_bytes(1).unwrap()[..4], &[255, 0, 0, 255], "frame 1 blue -> BGRA");
     }
 }

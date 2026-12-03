@@ -34,8 +34,14 @@ pub(super) struct MsgInfo {
     pub mine: bool,
     /// Votes and inline reactions are offered (a channel the service covers).
     pub covered: bool,
-    /// Unicode emoji codes we have reacted with.
-    pub my_codes: Vec<String>,
+    /// `(reaction_type, emoji_code)` reactions we have put on this message.
+    pub my_reactions: Vec<(String, String)>,
+}
+
+impl MsgInfo {
+    pub fn has_my_reaction(&self, kind: &str, code: &str) -> bool {
+        self.my_reactions.iter().any(|(k, c)| k == kind && c == code)
+    }
 }
 
 const GAP_MINUTES: i64 = 30;
@@ -78,11 +84,11 @@ impl Conversation {
             sender_is_bot: sender.is_some_and(|u| u.is_bot),
             mine: m.sender_id == s.state.me,
             covered,
-            my_codes: m
+            my_reactions: m
                 .reactions
                 .iter()
-                .filter(|r| r.user_id == s.state.me && r.reaction_type == "unicode_emoji")
-                .map(|r| r.emoji_code.clone())
+                .filter(|r| r.user_id == s.state.me)
+                .map(|r| (r.reaction_type.clone(), r.emoji_code.clone()))
                 .collect(),
         }
     }
@@ -290,8 +296,30 @@ impl Conversation {
                 spread_radius: px(0.),
                 inset: false,
             }]);
-        for (k, (name, code, glyph)) in puzil_overlay::QUICK.iter().enumerate() {
-            let mine = info.my_codes.iter().any(|c| c == code);
+        let (realm, realm_emoji) = {
+            let s = self.session.read(cx);
+            (s.account.realm.clone(), s.state.realm_emoji.clone())
+        };
+        let quick = crate::settings::effective(cx, Some(&realm)).quick_reactions;
+        for (k, q) in quick.into_iter().enumerate() {
+            let mine = info.has_my_reaction(&q.kind, &q.code);
+            let tip = SharedString::from(format!(":{}:", q.name));
+            let tt = t.clone();
+            let content: AnyElement = if q.kind == "unicode_emoji" {
+                div().text_size(px(18.)).child(q.glyph().unwrap_or_else(|| format!(":{}:", q.name))).into_any_element()
+            } else if let Some(re) = realm_emoji.get(&q.code).filter(|e| !e.deactivated) {
+                match self.images.update(cx, |im, cx| im.get(&re.source_url, cx)) {
+                    crate::media::ImgState::Ready(im) => img(ImageSource::Render(im))
+                        .id(ElementId::named_usize(format!("quick-img-{id}"), k))
+                        .size(px(20.))
+                        .object_fit(ObjectFit::Contain)
+                        .into_any_element(),
+                    _ => div().text_size(px(11.)).text_color(t.muted).child(format!(":{}:", q.name)).into_any_element(),
+                }
+            } else {
+                continue;
+            };
+            let (name, code, kind) = (q.name, q.code, q.kind);
             bar = bar.child(
                 div()
                     .id(ElementId::named_usize(format!("quick-{id}"), k))
@@ -303,13 +331,24 @@ impl Conversation {
                     .cursor_pointer()
                     .when(mine, |d| d.bg(t.reaction_mine_bg))
                     .hover(|s| s.bg(t.bg_selected.opacity(0.7)))
-                    .text_size(px(18.))
-                    .child(*glyph)
+                    .child(content)
+                    .tooltip(move |_, cx| crate::ui::kit::tip(tip.clone(), tt.clone(), cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_reaction(id, name.to_string(), code.to_string(), "unicode_emoji".into(), mine, cx)
+                        this.toggle_reaction(id, name.clone(), code.clone(), kind.clone(), mine, cx)
                     })),
             );
         }
+        bar = bar.child(
+            button("react-more", "face-slightly-smiling-plus", t.icon)
+                .tooltip({
+                    let tt = t.clone();
+                    move |_, cx| crate::ui::kit::tip("Add reaction", tt.clone(), cx)
+                })
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_picker(id, e.position, window, cx)
+                })),
+        );
         let votes = info.covered.then(|| Self::target(info)).flatten();
         let replies = info.stream_id.is_some() && self.overlay.is_some();
         if let Some(target) = votes {

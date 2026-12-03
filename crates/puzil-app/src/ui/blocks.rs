@@ -75,6 +75,7 @@ struct Ctx<'a> {
     me: u64,
     math: Option<&'a acorn_math::Engine>,
     images: Option<ImageLookup<'a>>,
+    animated_thumbnail: Option<Option<&'a str>>,
     paras: Vec<Rc<Paragraph>>,
     spoilers: usize,
 }
@@ -122,7 +123,11 @@ impl Ctx<'_> {
                 self.spoilers += 1;
                 BuiltBlock::Spoiler { key, header: self.blocks(header), body: self.blocks(body), tint: *tint }
             }
-            Block::Media(m) => BuiltBlock::Media(m.clone()),
+            Block::Media(m) => {
+                let mut m = m.clone();
+                m.src = m.inline_src(self.animated_thumbnail);
+                BuiltBlock::Media(m)
+            }
             Block::Rule => BuiltBlock::Rule,
         }
     }
@@ -141,8 +146,9 @@ pub fn build(
     math: Option<&acorn_math::Engine>,
     images: Option<ImageLookup<'_>>,
     inline: Option<Inline<'_>>,
+    animated_thumbnail: Option<Option<&str>>,
 ) -> BuiltMsg {
-    let mut cx = Ctx { theme, me, math, images, paras: vec![], spoilers: 0 };
+    let mut cx = Ctx { theme, me, math, images, animated_thumbnail, paras: vec![], spoilers: 0 };
     // A paragraph that only links the uploaded files would repeat their cards: drop it.
     let attachments = ast.attachments();
     let shown: Vec<Block> = ast.blocks.iter().filter_map(|b| without_file_links(b, &attachments)).collect();
@@ -151,10 +157,10 @@ pub fn build(
     let mut relayout: HashSet<String> = cx.paras.iter().flat_map(|p| p.pending_images.iter().cloned()).collect();
     let mut all = relayout.clone();
     for m in ast.media() {
-        if let Some(src) = &m.src {
+        if let Some(src) = m.inline_src(animated_thumbnail) {
             all.insert(src.clone());
             if m.dims.is_none() {
-                relayout.insert(src.clone());
+                relayout.insert(src);
             }
         }
     }
@@ -615,11 +621,15 @@ fn media_block(m: &Media, rc: &RenderCtx) -> AnyElement {
         .cursor_pointer()
         .on_click(move |_, w, cx| on_media(&media, w, cx))
         .child(match img {
-            Some(i) if crate::media::just_arrived(&i) => {
-                let id = ElementId::Integer(Arc::as_ptr(&i) as u64);
-                super::motion::arrive(id, img_el(i).size_full(), 0.).into_any_element()
+            Some(i) => {
+                let img_id = ElementId::named_usize(format!("media-img-{}", rc.msg), m as *const Media as usize);
+                if crate::media::just_arrived(&i) {
+                    let id = ElementId::Integer(Arc::as_ptr(&i) as u64);
+                    super::motion::arrive(id, img_el(img_id, i).size_full(), 0.).into_any_element()
+                } else {
+                    img_el(img_id, i).size_full().into_any_element()
+                }
             }
-            Some(i) => img_el(i).size_full().into_any_element(),
             None => div()
                 .size_full()
                 .flex()
@@ -648,8 +658,8 @@ fn media_block(m: &Media, rc: &RenderCtx) -> AnyElement {
         .into_any_element()
 }
 
-fn img_el(i: Arc<RenderImage>) -> Img {
-    img(ImageSource::Render(i)).object_fit(ObjectFit::Contain)
+fn img_el(id: ElementId, i: Arc<RenderImage>) -> Stateful<Img> {
+    img(ImageSource::Render(i)).id(id).object_fit(ObjectFit::Contain)
 }
 
 /// A card for an uploaded file: click to download it and open it with the system.
@@ -792,7 +802,7 @@ mod tests {
             mine: true,
         };
         let ast = MessageAst::from_html(html);
-        let b = build(&ast, &Theme::light(), 1, None, None, Some(Inline { html, reactions: std::slice::from_ref(&r) }));
+        let b = build(&ast, &Theme::light(), 1, None, None, Some(Inline { html, reactions: std::slice::from_ref(&r) }), None);
         let p = &b.paras[0];
         assert_eq!(&p.text[p.highlights[0].clone()], "big world");
         assert_eq!(b.badges, vec![r]);

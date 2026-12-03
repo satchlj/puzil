@@ -175,6 +175,7 @@ impl Workspace {
             ConversationEvent::Move(mode, key, anchor) => this.open_move(*mode, key.clone(), *anchor, None, window, cx),
             ConversationEvent::ChannelSettings(sid) => this.show_channel_settings(*sid, window, cx),
             ConversationEvent::AddPeople(people) => this.open_switcher(people.clone(), window, cx),
+            ConversationEvent::OpenSettings(section) => this.show_settings(*section, window, cx),
             ConversationEvent::OpenImage(m) => {
                 this.lightbox = Some(m.clone());
                 this.lightbox_focus.focus(window, cx);
@@ -420,7 +421,11 @@ impl Workspace {
                 super::motion::arrive(
                     SharedString::from(format!("lightbox-image-{key}")),
                     div().id("lightbox-image").w(px(w)).h(px(h)).on_click(|_, _, cx| cx.stop_propagation()).child(match shown {
-                    Some(i) => img(ImageSource::Render(i)).object_fit(ObjectFit::Contain).size_full().into_any_element(),
+                    Some(i) => img(ImageSource::Render(i))
+                        .id(SharedString::from(format!("lightbox-img-{key}")))
+                        .object_fit(ObjectFit::Contain)
+                        .size_full()
+                        .into_any_element(),
                     None => div()
                         .size_full()
                         .flex()

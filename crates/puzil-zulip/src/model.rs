@@ -98,6 +98,23 @@ pub struct RealmInfo {
     /// Channels new users join.
     #[serde(default)]
     pub default_streams: Vec<StreamId>,
+    /// Server-supported thumbnail formats (Zulip 9+), used to pick animated thumbnails.
+    #[serde(default)]
+    pub thumbnail_formats: Vec<ThumbnailFormat>,
+}
+
+impl RealmInfo {
+    /// Preferred animated thumbnail format name (e.g. `"840x560-anim.webp"`).
+    /// `None`: server formats aren't known yet. `Some(None)`: server offers no animated
+    /// thumbnails (fall back to the original upload).
+    pub fn animated_thumbnail(&self) -> Option<Option<&str>> {
+        if self.thumbnail_formats.is_empty() {
+            return None;
+        }
+        let mut anims: Vec<&ThumbnailFormat> = self.thumbnail_formats.iter().filter(|f| f.animated).collect();
+        anims.sort_by_key(|f| (f.format != "webp", std::cmp::Reverse(f.max_width.min(960))));
+        Some(anims.first().map(|f| f.name.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -193,6 +210,7 @@ impl State {
             user_groups: r.realm_user_groups.clone(),
             perms: r.perms.clone(),
             default_streams: default_stream_ids(&r.realm_default_streams),
+            thumbnail_formats: r.server_thumbnail_formats.clone(),
         };
         // The server's list is authoritative after a register.
         self.recent_dms.clear();

@@ -276,6 +276,19 @@ pub struct UserTopic {
     pub last_updated: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThumbnailFormat {
+    pub name: String,
+    #[serde(default)]
+    pub max_width: u32,
+    #[serde(default)]
+    pub max_height: u32,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub animated: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RealmEmoji {
     pub id: String,
@@ -382,6 +395,9 @@ pub struct Register {
     /// Zulip's emoji names and codes, for autocomplete.
     #[serde(default)]
     pub server_emoji_data_url: Option<String>,
+    /// Server-supported thumbnail sizes and formats (including animated WebP).
+    #[serde(default)]
+    pub server_thumbnail_formats: Vec<ThumbnailFormat>,
     #[serde(default)]
     pub max_message_length: Option<u32>,
     #[serde(default)]
