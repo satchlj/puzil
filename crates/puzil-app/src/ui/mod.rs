@@ -5,6 +5,7 @@ pub mod browser;
 pub mod channel_settings;
 pub mod composer;
 pub mod conversation;
+pub mod emoji_picker;
 pub mod fmt;
 pub mod kit;
 pub mod login;

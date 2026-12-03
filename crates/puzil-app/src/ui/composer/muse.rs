@@ -585,7 +585,7 @@ impl Composer {
                 .or_insert_with(|| {
                     let me = self.session.read(cx).state.me;
                     let math = crate::math::hub(cx).read(cx).engine.clone();
-                    Rc::new(blocks::build(&MessageAst::from_html(html), &t, me, Some(&math), None, None))
+                    Rc::new(blocks::build(&MessageAst::from_html(html), &t, me, Some(&math), None, None, None))
                 })
                 .clone()
         };

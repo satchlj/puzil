@@ -123,6 +123,38 @@ pub struct Media {
     pub title: Option<String>,
     /// From `data-original-dimensions`, so the list can reserve the height up front.
     pub dims: Option<(u32, u32)>,
+    /// From `data-animated`: Zulip flags animated GIFs/WebPs so clients can load the
+    /// animated thumbnail instead of the still preview.
+    pub animated: bool,
+}
+
+impl Media {
+    /// The URL to load for inline display. For an animated image whose `src` is a Zulip
+    /// still thumbnail (`/user_uploads/thumbnail/…/840x560.webp`), switches to the
+    /// server's animated thumbnail format (or `<stem>-anim.<ext>` if formats aren't known
+    /// yet, or the original upload if the server advertises no animated thumbnail format).
+    pub fn inline_src(&self, animated_format: Option<Option<&str>>) -> Option<String> {
+        let src = self.src.as_deref()?;
+        if !self.animated {
+            return Some(src.to_string());
+        }
+        if src.contains("/user_uploads/thumbnail/")
+            && let Some((prefix, file)) = src.rsplit_once('/')
+        {
+            match animated_format {
+                Some(Some(fmt)) => return Some(format!("{prefix}/{fmt}")),
+                Some(None) => return self.href.clone().or_else(|| Some(src.to_string())),
+                None => {
+                    if !file.contains("-anim.")
+                        && let Some((stem, ext)) = file.rsplit_once('.')
+                    {
+                        return Some(format!("{prefix}/{stem}-anim.{ext}"));
+                    }
+                }
+            }
+        }
+        Some(src.to_string())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -491,12 +523,14 @@ impl Parser {
             }
             "img" if has(&el, "inline-image") => {
                 let dims = e.attr("data-original-dimensions").and_then(parse_dims);
+                let animated = is_animated_attr(e.attr("data-animated"));
                 return out.push(Inline::Image(Media {
                     kind: MediaKind::Image,
                     href: e.attr("data-original-src").or(e.attr("src")).map(str::to_string),
                     src: e.attr("src").map(str::to_string),
                     title: e.attr("alt").map(str::to_string),
                     dims,
+                    animated,
                 }));
             }
             "img" => {
@@ -624,6 +658,10 @@ fn parse_dims(d: &str) -> Option<(u32, u32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
+fn is_animated_attr(v: Option<&str>) -> bool {
+    v.is_some_and(|s| !s.eq_ignore_ascii_case("false"))
+}
+
 fn media(div: ElementRef) -> Media {
     let kind = if has(&div, "youtube-video") {
         MediaKind::YouTube
@@ -635,12 +673,14 @@ fn media(div: ElementRef) -> Media {
     let a = div.descendants().filter_map(ElementRef::wrap).find(|e| e.value().name() == "a");
     let img = div.descendants().filter_map(ElementRef::wrap).find(|e| matches!(e.value().name(), "img" | "video"));
     let dims = img.and_then(|i| i.value().attr("data-original-dimensions")).and_then(parse_dims);
+    let animated = img.is_some_and(|i| is_animated_attr(i.value().attr("data-animated")));
     Media {
         kind,
         href: a.and_then(|a| a.value().attr("href")).map(str::to_string),
         src: img.and_then(|i| i.value().attr("data-src-fullsize").or(i.value().attr("src"))).map(str::to_string),
         title: a.and_then(|a| a.value().attr("title")).map(str::to_string),
         dims,
+        animated,
     }
 }
 
@@ -834,5 +874,28 @@ mod tests {
     fn iso_time() {
         assert_eq!(parse_iso_ts("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_iso_ts("2024-03-01T10:30:00+01:00"), Some(1709285400));
+    }
+
+    #[test]
+    fn animated_media_switches_to_animated_thumbnail() {
+        let a = MessageAst::from_html(concat!(
+            r#"<div class="message_inline_image"><a href="/user_uploads/1/a/cat.gif" title="cat.gif">"#,
+            r#"<img data-animated="true" data-original-content-type="image/gif" data-original-dimensions="480x270" "#,
+            r#"src="/user_uploads/thumbnail/1/a/cat.gif/840x560.webp"></a></div>"#,
+            r#"<p><img alt="still.png" class="inline-image" data-original-dimensions="100x100" "#,
+            r#"data-original-src="/user_uploads/1/b/still.png" src="/user_uploads/thumbnail/1/b/still.png/840x560.webp"></p>"#,
+        ));
+        let Block::Media(anim) = &a.blocks[0] else { panic!() };
+        assert!(anim.animated);
+        assert_eq!(anim.inline_src(None).as_deref(), Some("/user_uploads/thumbnail/1/a/cat.gif/840x560-anim.webp"));
+        assert_eq!(
+            anim.inline_src(Some(Some("300x200-anim.webp"))).as_deref(),
+            Some("/user_uploads/thumbnail/1/a/cat.gif/300x200-anim.webp")
+        );
+        assert_eq!(anim.inline_src(Some(None)).as_deref(), Some("/user_uploads/1/a/cat.gif"));
+
+        let Block::Media(still) = &a.blocks[1] else { panic!() };
+        assert!(!still.animated);
+        assert_eq!(still.inline_src(None).as_deref(), Some("/user_uploads/thumbnail/1/b/still.png/840x560.webp"));
     }
 }

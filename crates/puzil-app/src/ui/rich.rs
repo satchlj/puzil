@@ -699,7 +699,8 @@ impl Element for RichText {
                     window.paint_svg(b, key.clone(), Some(data), TransformationMatrix::unit(), *tint, cx).ok();
                 }
                 AtomKind::Image(img) => {
-                    window.paint_image(b, b, Corners::default(), img.clone(), 0, false).ok();
+                    let frame = crate::media::animation_frame(img, window, cx);
+                    window.paint_image(b, b, Corners::default(), img.clone(), frame, false).ok();
                 }
                 AtomKind::Badge { label, mine, id } => {
                     let t = &self.theme;

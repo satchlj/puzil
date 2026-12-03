@@ -1,12 +1,17 @@
 //! The right-click menu on a message (reply and thread, edit, copy, mark unread, delete), and
 //! the small reaction picker behind a reaction row's add button.
 
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use std::collections::HashSet;
+
+use gpui_kit::*;
 use puzil_render::MessageAst;
 use puzil_zulip::types::MessageId;
 
-use super::Conversation;
-use crate::icons;
+use super::{Conversation, ConversationEvent};
+use crate::{
+    icons,
+    ui::emoji_picker::{EmojiPicker, EmojiPickerEvent, PickerMode},
+};
 
 impl Conversation {
     pub(super) fn open_menu(&mut self, id: MessageId, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -14,8 +19,43 @@ impl Conversation {
         cx.notify();
     }
 
-    pub(super) fn open_picker(&mut self, id: MessageId, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.picker = Some((id, at));
+    pub(super) fn open_picker(&mut self, id: MessageId, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let my_reactions: HashSet<(String, String)> = {
+            let s = self.session.read(cx);
+            s.state
+                .messages
+                .get(&id)
+                .map(|m| {
+                    m.reactions
+                        .iter()
+                        .filter(|r| r.user_id == s.state.me)
+                        .map(|r| (r.reaction_type.clone(), r.emoji_code.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let (session, theme) = (self.session.clone(), self.theme.clone());
+        let picker = cx.new(|cx| EmojiPicker::new(session, theme, PickerMode::React { my_reactions }, window, cx));
+        let sub = cx.subscribe(&picker, move |this, _, e: &EmojiPickerEvent, cx| match e {
+            EmojiPickerEvent::Picked(e) => {
+                let mine = {
+                    let s = this.session.read(cx);
+                    s.state.messages.get(&id).is_some_and(|m| {
+                        m.reactions
+                            .iter()
+                            .any(|r| r.user_id == s.state.me && r.reaction_type == e.kind && r.emoji_code == e.code)
+                    })
+                };
+                this.close_picker(cx);
+                this.toggle_reaction(id, e.name.clone(), e.code.clone(), e.kind.clone(), mine, cx);
+            }
+            EmojiPickerEvent::OpenSettings => {
+                this.close_picker(cx);
+                cx.emit(ConversationEvent::OpenSettings(crate::ui::settings_view::Section::Messages));
+            }
+            EmojiPickerEvent::Dismiss => this.close_picker(cx),
+        });
+        self.picker = Some((id, at, picker, sub));
         cx.notify();
     }
 
@@ -26,49 +66,14 @@ impl Conversation {
     }
 
     pub(super) fn render_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (id, at) = self.picker?;
-        let t = self.theme.clone();
-        let info = {
-            let s = self.session.read(cx);
-            let m = s.state.messages.get(&id)?;
-            self.info(m, cx)
-        };
-        let mut row = div()
-            .id("reaction-picker")
-            .occlude()
-            .flex()
-            .flex_row()
-            .gap_1()
-            .p_1()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.popover)
-            .shadow_lg()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_picker(cx)));
-        for (k, (name, code, glyph)) in puzil_overlay::QUICK.iter().enumerate() {
-            let mine = info.my_codes.iter().any(|c| c == code);
-            row = row.child(
-                div()
-                    .id(("pick", k))
-                    .size(px(34.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .when(mine, |d| d.bg(t.reaction_mine_bg))
-                    .hover(|s| s.bg(t.bg_selected))
-                    .cursor_pointer()
-                    .text_size(px(19.))
-                    .child(*glyph)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_picker(cx);
-                        this.toggle_reaction(id, name.to_string(), code.to_string(), "unicode_emoji".into(), mine, cx)
-                    })),
-            );
-        }
-        let row = super::super::motion::pop_in(("picker-in", id as usize), row);
-        Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(row)).with_priority(1).into_any_element())
+        let (id, at, picker, _) = self.picker.as_ref()?;
+        let (id, at, picker) = (*id, *at, picker.clone());
+        let wrap = div()
+            .id("reaction-picker-wrap")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_picker(cx)))
+            .child(picker);
+        let wrap = super::super::motion::pop_in(("picker-in", id as usize), wrap);
+        Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(wrap)).with_priority(1).into_any_element())
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -139,7 +144,13 @@ impl Conversation {
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)));
 
-        let mut actions = 0;
+        let mut actions = 1;
+        menu = menu.child(item("menu-react", "Add reaction", "face-slightly-smiling-plus", false).on_click(cx.listener(
+            move |this, _, w, cx| {
+                this.close_menu(cx);
+                this.open_picker(id, at, w, cx)
+            },
+        )));
 
         if info.stream_id.is_none() {
             let i2 = info.clone();

@@ -27,6 +27,46 @@ pub enum Motion {
     Full,
 }
 
+/// Maximum number of emojis kept in the hover reaction bar.
+pub const MAX_QUICK_REACTIONS: usize = 12;
+
+/// One emoji shown in a message's hover reaction toolbar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickReaction {
+    pub name: String,
+    pub code: String,
+    /// `"unicode_emoji"` or `"realm_emoji"`.
+    #[serde(default = "default_reaction_kind")]
+    pub kind: String,
+}
+
+fn default_reaction_kind() -> String {
+    "unicode_emoji".into()
+}
+
+impl QuickReaction {
+    pub fn defaults() -> Vec<Self> {
+        puzil_overlay::QUICK
+            .iter()
+            .map(|(name, code, _)| Self {
+                name: (*name).to_string(),
+                code: (*code).to_string(),
+                kind: "unicode_emoji".into(),
+            })
+            .collect()
+    }
+
+    pub fn glyph(&self) -> Option<String> {
+        (self.kind == "unicode_emoji")
+            .then(|| puzil_render::ast::emoji_glyph(&self.code))
+            .flatten()
+    }
+
+    pub fn same(&self, kind: &str, code: &str) -> bool {
+        self.kind == kind && self.code == code
+    }
+}
+
 /// One layer of settings. `None` means "not set here".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -44,6 +84,8 @@ pub struct Prefs {
     pub drag_topics: Option<bool>,
     /// Autocorrect where Puzil decides (macOS has a system setting, which Puzil follows).
     pub autocorrect: Option<bool>,
+    /// Emojis shown in a message's hover toolbar (in order).
+    pub quick_reactions: Option<Vec<QuickReaction>>,
     /// The welcome (theme choice) has been shown. App layer only.
     pub onboarded: Option<bool>,
     /// The server that was showing last (its realm URL). App layer only.
@@ -68,6 +110,7 @@ pub struct Effective {
     pub group_minutes: u32,
     pub drag_topics: bool,
     pub autocorrect: bool,
+    pub quick_reactions: Vec<QuickReaction>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -160,6 +203,7 @@ impl Settings {
             group_minutes: pick!(group_minutes, 7),
             drag_topics: pick!(drag_topics, false),
             autocorrect: pick!(autocorrect, true),
+            quick_reactions: pick!(quick_reactions, QuickReaction::defaults()),
         }
     }
 
@@ -197,6 +241,37 @@ pub fn set_sidebar_hidden(hidden: bool, cx: &mut App) {
     handle(cx).update(cx, |s, cx| s.update(&Scope::App, |p| p.sidebar_hidden = hidden.then_some(true), cx));
 }
 
+/// Adds or removes `emoji` from the hover reaction bar for `realm`. Writes to the server's
+/// layer when it already overrides quick reactions or when `emoji` is a custom realm emoji,
+/// otherwise updates the app-wide default.
+pub fn toggle_quick_reaction(realm: &str, emoji: QuickReaction, cx: &mut App) {
+    handle(cx).update(cx, |s, cx| {
+        let server_scope = Scope::Server(realm.to_string());
+        let use_server = s.layer(&server_scope).quick_reactions.is_some() || emoji.kind != "unicode_emoji";
+        let scope = if use_server { server_scope } else { Scope::App };
+        let mut list = s.resolve(Some(realm)).quick_reactions;
+        if let Some(i) = list.iter().position(|q| q.same(&emoji.kind, &emoji.code)) {
+            list.remove(i);
+        } else if list.len() < MAX_QUICK_REACTIONS {
+            list.push(emoji);
+        }
+        s.update(&scope, |p| p.quick_reactions = Some(list), cx);
+    });
+}
+
+/// Resets the hover reaction bar to the built-in defaults (dropping a server override if one
+/// exists, or clearing the app-wide override).
+pub fn reset_quick_reactions(realm: &str, cx: &mut App) {
+    handle(cx).update(cx, |s, cx| {
+        let server_scope = Scope::Server(realm.to_string());
+        if s.layer(&server_scope).quick_reactions.is_some() {
+            s.update(&server_scope, |p| p.quick_reactions = None, cx);
+        } else {
+            s.update(&Scope::App, |p| p.quick_reactions = None, cx);
+        }
+    });
+}
+
 /// Applies what isn't read on demand: the clock and the motion preference.
 pub fn apply_globals(e: &Effective, cx: &mut App) {
     CLOCK_24H.store(e.clock_24h, Ordering::Relaxed);
@@ -205,5 +280,32 @@ pub fn apply_globals(e: &Effective, cx: &mut App) {
         Motion::Reduced => cx.set_reduce_motion(true),
         Motion::Full => cx.set_reduce_motion(false),
         Motion::System => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{File, Prefs, QuickReaction, Settings};
+
+    #[test]
+    fn quick_reactions_default_and_override() {
+        let mut file = File::default();
+        let s = Settings { path: PathBuf::new(), file: file.clone() };
+        let eff = s.resolve(Some("https://a.example"));
+        assert_eq!(eff.quick_reactions, QuickReaction::defaults());
+        assert_eq!(eff.quick_reactions[0].glyph().as_deref(), Some("👍"));
+
+        let custom = vec![QuickReaction { name: "fire".into(), code: "1f525".into(), kind: "unicode_emoji".into() }];
+        file.app.quick_reactions = Some(custom.clone());
+        let s = Settings { path: PathBuf::new(), file: file.clone() };
+        assert_eq!(s.resolve(Some("https://a.example")).quick_reactions, custom);
+
+        let srv = vec![QuickReaction { name: "rocket".into(), code: "1f680".into(), kind: "unicode_emoji".into() }];
+        file.servers.insert("https://a.example".into(), Prefs { quick_reactions: Some(srv.clone()), ..Default::default() });
+        let s = Settings { path: PathBuf::new(), file };
+        assert_eq!(s.resolve(Some("https://a.example")).quick_reactions, srv);
+        assert_eq!(s.resolve(Some("https://b.example")).quick_reactions, custom);
     }
 }

@@ -15,9 +15,11 @@ use serde_json::{Value, json};
 
 use crate::{
     icons,
+    media::ImgState,
     session::Session,
-    settings::{self, Mode, Motion, Prefs, Scope},
+    settings::{self, MAX_QUICK_REACTIONS, Mode, Motion, Prefs, QuickReaction, Scope},
     theme::{Palette, Theme},
+    ui::emoji_picker::{EmojiPicker, EmojiPickerEvent, PickerMode},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +93,7 @@ pub struct SettingsView {
     /// The last account change's outcome, shown under the Sign-in rows.
     account_note: Option<(bool, String)>,
     uploading_avatar: bool,
+    emoji_picker: Option<(Point<Pixels>, Entity<EmojiPicker>, Subscription)>,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -141,8 +144,12 @@ impl SettingsView {
                     }
                 }
             }),
-            cx.observe(&settings::handle(cx), |_, _, cx| cx.notify()),
+            cx.observe(&settings::handle(cx), |this, _, cx| {
+                this.sync_emoji_picker(cx);
+                cx.notify();
+            }),
             cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe(&session.read(cx).images.clone(), |_, _, cx| cx.notify()),
         ];
         let realm = session.read(cx).account.realm.clone();
         Self {
@@ -157,14 +164,76 @@ impl SettingsView {
             new_password,
             account_note: None,
             uploading_avatar: false,
+            emoji_picker: None,
             scroll: ScrollHandle::new(),
             _subs: subs,
         }
     }
 
     pub fn set_theme(&mut self, theme: Rc<Theme>, cx: &mut Context<Self>) {
-        self.theme = theme;
+        self.theme = theme.clone();
+        if let Some((_, picker, _)) = &self.emoji_picker {
+            picker.update(cx, |p, cx| p.set_theme(theme, cx));
+        }
         cx.notify();
+    }
+
+    fn effective_quick_reactions(&self, cx: &App) -> Vec<QuickReaction> {
+        let st = settings::handle(cx).read(cx);
+        st.resolve(match &self.scope {
+            Scope::Server(r) => Some(r.as_str()),
+            Scope::App => None,
+        })
+        .quick_reactions
+    }
+
+    fn sync_emoji_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, picker, _)) = &self.emoji_picker {
+            let selected = self.effective_quick_reactions(cx);
+            picker.update(cx, |p, cx| p.set_selected(selected, cx));
+        }
+    }
+
+    fn open_emoji_picker(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let allow_custom = matches!(self.scope, Scope::Server(_));
+        let selected = self.effective_quick_reactions(cx);
+        let (session, theme) = (self.session.clone(), self.theme.clone());
+        let picker = cx.new(|cx| EmojiPicker::new(session, theme, PickerMode::Settings { allow_custom, selected }, window, cx));
+        let sub = cx.subscribe(&picker, |this, _, e: &EmojiPickerEvent, cx| match e {
+            EmojiPickerEvent::Picked(e) => {
+                this.toggle_quick_reaction(QuickReaction::from(e.clone()), cx);
+            }
+            EmojiPickerEvent::OpenSettings | EmojiPickerEvent::Dismiss => this.close_emoji_picker(cx),
+        });
+        self.emoji_picker = Some((at, picker, sub));
+        cx.notify();
+    }
+
+    fn close_emoji_picker(&mut self, cx: &mut Context<Self>) {
+        if self.emoji_picker.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn toggle_quick_reaction(&mut self, emoji: QuickReaction, cx: &mut Context<Self>) {
+        let mut list = self.effective_quick_reactions(cx);
+        if let Some(i) = list.iter().position(|q| q.same(&emoji.kind, &emoji.code)) {
+            list.remove(i);
+        } else if list.len() < MAX_QUICK_REACTIONS {
+            list.push(emoji);
+        }
+        self.change(move |l| l.quick_reactions = Some(list), cx);
+    }
+
+    fn render_emoji_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (at, picker, _) = self.emoji_picker.as_ref()?;
+        let (at, picker) = (*at, picker.clone());
+        let wrap = div()
+            .id("settings-emoji-picker-wrap")
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_emoji_picker(cx)))
+            .child(picker);
+        let wrap = super::motion::pop_in("settings-emoji-picker-in", wrap);
+        Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(wrap)).with_priority(1).into_any_element())
     }
 
     /// Runs an account change and reports how it went under the Sign-in rows.
@@ -598,6 +667,140 @@ impl SettingsView {
         let mins = self.stepper("group", eff.group_minutes, 1, 60, "min", cx, |p, v| p.group_minutes = Some(v));
         let info = self.layer_info("group", layer.group_minutes.is_some(), format!("{} min", def.group_minutes), cx, |l| l.group_minutes = None);
         out.push(self.row("Group consecutive messages", Some("Messages from one person within this long share a name and avatar."), mins, info).into_any_element());
+        out.push(self.heading("Reactions").into_any_element());
+        let t = self.theme.clone();
+        let def_summary = if def.quick_reactions.is_empty() {
+            "none".to_string()
+        } else {
+            def.quick_reactions
+                .iter()
+                .map(|q| q.glyph().unwrap_or_else(|| format!(":{}:", q.name)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let quick_info = self.layer_info("quick-reactions", layer.quick_reactions.is_some(), def_summary, cx, |l| l.quick_reactions = None);
+        let images = self.session.read(cx).images.clone();
+        let realm_emoji = self.session.read(cx).state.realm_emoji.clone();
+        let can_add = eff.quick_reactions.len() < MAX_QUICK_REACTIONS;
+        let is_default = eff.quick_reactions == QuickReaction::defaults();
+        let chips: Vec<_> = eff
+            .quick_reactions
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                let q_rm = q.clone();
+                let tip = SharedString::from(format!(":{}: — click to remove", q.name));
+                let tt = t.clone();
+                let content: AnyElement = if q.kind == "unicode_emoji" {
+                    div().text_size(px(17.)).child(q.glyph().unwrap_or_else(|| format!(":{}:", q.name))).into_any_element()
+                } else if let Some(re) = realm_emoji.get(&q.code) {
+                    match images.update(cx, |im, cx| im.get(&re.source_url, cx)) {
+                        ImgState::Ready(im) => img(ImageSource::Render(im))
+                            .id(("settings-quick-img", i))
+                            .size(px(18.))
+                            .object_fit(ObjectFit::Contain)
+                            .into_any_element(),
+                        _ => div().text_size(px(12.)).text_color(t.muted).child(format!(":{}:", q.name)).into_any_element(),
+                    }
+                } else {
+                    div().text_size(px(12.)).text_color(t.muted).child(format!(":{}:", q.name)).into_any_element()
+                };
+                div()
+                    .id(("settings-quick-chip", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .h(px(32.))
+                    .px_2()
+                    .rounded(px(6.))
+                    .bg(t.input_bg)
+                    .border_1()
+                    .border_color(t.border)
+                    .hover(|s| s.border_color(t.danger))
+                    .cursor_pointer()
+                    .child(content)
+                    .child(icons::icon("x", 12., t.faint))
+                    .tooltip(move |_, cx| super::kit::tip(tip.clone(), tt.clone(), cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_quick_reaction(q_rm.clone(), cx)))
+            })
+            .collect();
+        let quick_block = div()
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .py_3()
+            .border_b_1()
+            .border_color(t.divider)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(div().text_color(t.fg_strong).font_weight(FontWeight::MEDIUM).child("Hover reactions"))
+                    .child(div().text_size(px(13.)).text_color(t.muted).child(
+                        "Default emojis shown in the hover bar on messages. Click one to remove it, or add more.",
+                    ))
+                    .children(quick_info.map(|(overridden, default, reset)| {
+                        div().flex().flex_row().items_center().gap_2().text_size(px(12.)).map(|d| {
+                            if overridden {
+                                d.child(div().size(px(6.)).rounded_full().bg(t.accent))
+                                    .child(div().text_color(t.accent).child("Overrides the default for this server"))
+                                    .child(reset)
+                            } else {
+                                d.child(div().text_color(t.faint).child(format!("Using the default ({default})")))
+                            }
+                        })
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1p5()
+                    .children(chips)
+                    .when(can_add, |d| {
+                        d.child(
+                            div()
+                                .id("settings-quick-add")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .h(px(32.))
+                                .px_2p5()
+                                .rounded(px(6.))
+                                .bg(t.bg_selected)
+                                .hover(|s| s.bg(t.bg_hover))
+                                .cursor_pointer()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.fg_strong)
+                                .child(icons::icon("plus", 14., t.icon))
+                                .child("Add emoji")
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_emoji_picker(e.position, window, cx);
+                                })),
+                        )
+                    })
+                    .when(!is_default && matches!(self.scope, Scope::App), |d| {
+                        d.child(
+                            div()
+                                .id("settings-quick-reset-defaults")
+                                .ml_1()
+                                .text_size(px(13.))
+                                .text_color(t.link)
+                                .cursor_pointer()
+                                .hover(|s| s.underline())
+                                .child("Reset defaults")
+                                .on_click(cx.listener(|this, _, _, cx| this.change(|l| l.quick_reactions = None, cx))),
+                        )
+                    }),
+            );
+        out.push(quick_block.into_any_element());
         // Spelling: macOS has its own autocorrect setting; elsewhere Puzil's.
         out.push(self.heading("Writing").into_any_element());
         if cfg!(target_os = "macos") {
@@ -1056,6 +1259,7 @@ impl Render for SettingsView {
                 cx,
                 |this, v, cx| {
                     this.scope = v;
+                    this.emoji_picker = None;
                     cx.notify();
                 },
             )
@@ -1093,6 +1297,7 @@ impl Render for SettingsView {
                 .child(s.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.section = s;
+                    this.emoji_picker = None;
                     cx.notify();
                 }))
         });
@@ -1146,5 +1351,6 @@ impl Render for SettingsView {
                         ),
                     ),
             )
+            .children(self.render_emoji_picker(cx))
     }
 }
