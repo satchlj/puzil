@@ -30,12 +30,13 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ env.TAG || github.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       # Dependencies and the toolchain's registry, per runner; saved only from main.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ matrix.runner }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
