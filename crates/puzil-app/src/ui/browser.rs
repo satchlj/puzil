@@ -317,7 +317,9 @@ impl Render for ChannelBrowser {
             let t = self.theme.clone();
             self.form.as_mut().map(|f| {
                 let field = Textarea::new(&f.description).appearance(false);
-                f.desc_spell.wrap(field, |b: &mut Self| &mut b.form.as_mut().expect("form").desc_spell, &t, window, cx).into_any_element()
+                let state = f.description.clone();
+                let field = f.desc_spell.wrap(field, |b: &mut Self| &mut b.form.as_mut().expect("form").desc_spell, &t, window, cx);
+                acorn_kit::markdown_keys::keys(field, &state).into_any_element()
             })
         };
         let form = self.render_form(desc_field, window, cx);

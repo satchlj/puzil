@@ -765,7 +765,7 @@ impl Render for Composer {
                             .child(icons::icon("plus", 22., t.icon))
                             .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx))),
                     )
-                    .child(div().flex_1().min_w_0().child(self.spell.wrap(Textarea::new(&self.input).appearance(false), |c: &mut Self| &mut c.spell, &t, window, cx)))
+                    .child(div().flex_1().min_w_0().child(acorn_kit::markdown_keys::keys(self.spell.wrap(Textarea::new(&self.input).appearance(false), |c: &mut Self| &mut c.spell, &t, window, cx), &self.input)))
                     .when(self.uploads > 0, |d| {
                         d.child(
                             div().text_size(px(12.)).text_color(t.muted).mt(px(9.)).child(format!("Uploading {}…", self.uploads)),

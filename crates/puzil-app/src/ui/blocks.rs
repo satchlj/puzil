@@ -11,7 +11,7 @@ use std::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use puzil_render::ast::{Block, Media, MediaKind, MessageAst};
 
-use super::rich::{self, BuildCtx, ImageLookup, LinkHandler, Paragraph, RichText, Selection};
+use super::rich::{self, BuildCtx, ImageLookup, LinkHandler, Paragraph, Selection};
 use crate::{media::fit, theme::Theme};
 
 /// The box inline images are fitted into.
@@ -92,7 +92,7 @@ impl Ctx<'_> {
     }
 
     fn bcx(&self, bold: bool) -> BuildCtx<'_> {
-        BuildCtx { theme: self.theme, me: self.me, bold, color: None, math: self.math, images: self.images }
+        BuildCtx { theme: self.theme, me: self.me, bold, math: self.math, images: self.images }
     }
 
     fn blocks(&mut self, bs: &[Block]) -> Vec<BuiltBlock> {
@@ -125,7 +125,7 @@ impl Ctx<'_> {
             }
             Block::Media(m) => {
                 let mut m = m.clone();
-                m.src = m.inline_src(self.animated_thumbnail);
+                m.src = puzil_render::ast::inline_src(&m, self.animated_thumbnail);
                 BuiltBlock::Media(m)
             }
             Block::Rule => BuiltBlock::Rule,
@@ -157,7 +157,7 @@ pub fn build(
     let mut relayout: HashSet<String> = cx.paras.iter().flat_map(|p| p.pending_images.iter().cloned()).collect();
     let mut all = relayout.clone();
     for m in ast.media() {
-        if let Some(src) = m.inline_src(animated_thumbnail) {
+        if let Some(src) = puzil_render::ast::inline_src(m, animated_thumbnail) {
             all.insert(src.clone());
             if m.dims.is_none() {
                 relayout.insert(src);
@@ -166,7 +166,7 @@ pub fn build(
     }
     let mut paras = cx.paras;
     let (index, badges) = match inline {
-        Some(i) => place_inline(&mut paras, i, theme),
+        Some(i) => place_inline(&mut paras, i),
         None => (None, vec![]),
     };
     BuiltMsg {
@@ -190,7 +190,6 @@ type IndexMaps = (Vec<u16>, Vec<Option<Vec<(usize, usize)>>>);
 fn place_inline(
     paras: &mut [Rc<Paragraph>],
     inline: Inline<'_>,
-    theme: &Theme,
 ) -> (Option<IndexMaps>, Vec<puzil_overlay::InlineReaction>) {
     use puzil_render::text_index::{TextIndex, locate};
     let ti = TextIndex::from_html(inline.html);
@@ -261,7 +260,7 @@ fn place_inline(
     }
     for (pi, m) in marks.into_iter().enumerate() {
         if !m.is_empty() {
-            paras[pi] = Rc::new(paras[pi].with_marks(&m, theme));
+            paras[pi] = Rc::new(paras[pi].with_marks(&m));
         }
     }
     (Some((ti.text, maps)), badges)
@@ -415,7 +414,7 @@ impl BuiltMsg {
         let p = self.paras[ix].clone();
         let lh = p.line_height;
         div().w_full().min_w_0().line_height(px(lh)).child(
-            RichText::new(p, rc.msg, ix, rc.selection.clone(), rc.theme.clone(), Some(rc.on_link.clone())).on_badge(
+            rich::element(p, rc.msg, ix, rc.selection.clone(), &rc.theme, Some(rc.on_link.clone())).on_badge(
                 rc.on_badge.clone().map(|h| {
                     let msg = rc.msg;
                     Rc::new(move |id, w: &mut Window, cx: &mut App| h(msg, id, w, cx)) as rich::BadgeHandler

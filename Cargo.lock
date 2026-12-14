@@ -85,7 +85,7 @@ dependencies = [
 [[package]]
 name = "acorn-app"
 version = "0.1.0"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "gpui-kit",
  "objc2 0.6.5",
@@ -98,15 +98,31 @@ dependencies = [
 [[package]]
 name = "acorn-avatar"
 version = "0.1.0"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "image",
 ]
 
 [[package]]
+name = "acorn-images"
+version = "0.1.0"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
+dependencies = [
+ "acorn-app",
+ "acorn-avatar",
+ "acorn-kit",
+ "blake3",
+ "gpui-kit",
+ "image",
+ "serde_json",
+ "smallvec",
+ "tracing",
+]
+
+[[package]]
 name = "acorn-kit"
 version = "0.1.0"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "acorn-theme",
  "gpui-kit",
@@ -115,7 +131,7 @@ dependencies = [
 [[package]]
 name = "acorn-math"
 version = "0.1.0"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "blake3",
  "mitex",
@@ -128,9 +144,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "acorn-rich"
+version = "0.1.0"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
+dependencies = [
+ "acorn-math",
+ "acorn-theme",
+ "gpui-kit",
+]
+
+[[package]]
 name = "acorn-spell"
 version = "0.1.0"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "acorn-app",
  "acorn-kit",
@@ -145,7 +171,7 @@ dependencies = [
 [[package]]
 name = "acorn-theme"
 version = "0.1.0"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "async-channel",
  "gpui-kit",
@@ -156,7 +182,7 @@ dependencies = [
 [[package]]
 name = "acorn-update"
 version = "0.1.0"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "acorn-app",
  "ed25519-dalek",
@@ -595,6 +621,17 @@ dependencies = [
  "atspi-common",
  "serde",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "auth-spike"
+version = "0.1.14"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "puzil-zulip",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2786,7 +2823,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.15"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2852,7 +2889,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-apple"
 version = "0.3.15"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2953,7 +2990,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.15"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2993,7 +3030,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macos"
 version = "0.3.15"
-source = "git+https://github.com/satchlj/acorn?rev=ae82a1f01866ad8194d57da86a1d2624bedfd092#ae82a1f01866ad8194d57da86a1d2624bedfd092"
+source = "git+https://github.com/satchlj/acorn?branch=main#c6ce896bf834d019d18f7b335419ead94f910c5e"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -4710,6 +4747,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "math-bakeoff"
+version = "0.1.14"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "mitex",
+ "roxmltree 0.21.2",
+ "serde",
+ "serde_json",
+ "typst",
+ "typst-assets",
+ "typst-layout",
+ "typst-svg",
+]
+
+[[package]]
 name = "maybe-rayon"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6145,12 +6198,14 @@ dependencies = [
 
 [[package]]
 name = "puzil-app"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "acorn-app",
  "acorn-avatar",
+ "acorn-images",
  "acorn-kit",
  "acorn-math",
+ "acorn-rich",
  "acorn-spell",
  "acorn-theme",
  "acorn-update",
@@ -6177,7 +6232,7 @@ dependencies = [
 
 [[package]]
 name = "puzil-cli"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "acorn-math",
  "anyhow",
@@ -6191,7 +6246,7 @@ dependencies = [
 
 [[package]]
 name = "puzil-overlay"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "puzil-zulip",
  "reqwest",
@@ -6203,8 +6258,9 @@ dependencies = [
 
 [[package]]
 name = "puzil-render"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
+ "acorn-rich",
  "ego-tree",
  "scraper",
  "serde_json",
@@ -6212,7 +6268,7 @@ dependencies = [
 
 [[package]]
 name = "puzil-store"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "puzil-zulip",
@@ -6224,7 +6280,7 @@ dependencies = [
 
 [[package]]
 name = "puzil-zulip"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -6750,6 +6806,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "richtext-list"
+version = "0.1.14"
+dependencies = [
+ "acorn-rich",
+ "anyhow",
+ "gpui-kit",
 ]
 
 [[package]]

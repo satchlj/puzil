@@ -22,8 +22,10 @@ puzil-zulip = { path = "../puzil-zulip" }
 puzil-store = { path = "../puzil-store" }
 puzil-render = { path = "../puzil-render" }
 acorn-math.workspace = true
+acorn-rich = { workspace = true, features = ["math"] }
 puzil-overlay = { path = "../puzil-overlay" }
 acorn-avatar.workspace = true
+acorn-images.workspace = true
 acorn-app.workspace = true
 acorn-theme.workspace = true
 acorn-kit.workspace = true
