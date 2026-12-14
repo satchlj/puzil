@@ -28,7 +28,7 @@ mod ui;
 mod updates;
 mod zoom;
 
-use std::{borrow::Cow, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use puzil_zulip::{Client, Credentials};
@@ -349,11 +349,7 @@ fn main() {
         // Discord's own gg sans, Ginto Nord and gg mono aren't licensed for this.
         cx.text_system()
             .add_fonts({
-                let mut f = vec![
-                    Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilAtoms.ttf")[..]),
-                    Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilInlineMono-Regular.ttf")[..]),
-                    Cow::Borrowed(&include_bytes!("../../../assets/fonts/PuzilInlineMono-Bold.ttf")[..]),
-                ];
+                let mut f = acorn_rich::fonts();
                 f.extend(acorn_theme::fonts());
                 f
             })

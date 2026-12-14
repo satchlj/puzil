@@ -51,7 +51,7 @@ fn parse_near(href: &str) -> Option<(u64, String, u64)> {
 
 fn reply_meta(blocks: &[Block]) -> Option<ReplyMeta> {
     let Some(Block::Para(v)) = blocks.first() else { return None };
-    let Some(Inline::Mention { text, user_id, .. }) = v.first() else { return None };
+    let Some(Inline::Mention { text, user, .. }) = v.first() else { return None };
     let (link_text, href) = v.iter().find_map(|i| match i {
         Inline::Text { text, style } => style.link.as_deref().filter(|l| l.contains("/near/")).map(|l| (text.clone(), l.to_string())),
         _ => None,
@@ -72,7 +72,7 @@ fn reply_meta(blocks: &[Block]) -> Option<ReplyMeta> {
     Some(ReplyMeta {
         is_thread: link_text == "thread from this message",
         author: text.trim_start_matches('@').to_string(),
-        author_id: *user_id,
+        author_id: user.as_deref().and_then(|u| u.parse().ok()),
         href,
         stream_id,
         topic_encoded,
@@ -81,116 +81,34 @@ fn reply_meta(blocks: &[Block]) -> Option<ReplyMeta> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Block {
-    Para(Vec<Inline>),
-    Heading(u8, Vec<Inline>),
-    Quote(Vec<Block>),
-    /// Highlighted code: lines of `(pygments class, text)` spans. The class is empty for
-    /// unhighlighted text.
-    Code { lang: Option<String>, lines: Vec<Vec<(String, String)>> },
-    /// Display math: the TeX and KaTeX's `<math>` element (for typesetting).
-    Math { tex: String, mathml: Option<String> },
-    List { ordered: bool, start: u32, items: Vec<Vec<Block>> },
-    Table { rows: Vec<Row> },
-    /// A spoiler. Iliad marks AI-written text with a coloured circle at the start of
-    /// the header (⚫🔴🟡🟢); `tint` is that circle.
-    Spoiler { header: Vec<Block>, body: Vec<Block>, tint: Option<char> },
-    Media(Media),
-    Rule,
-}
+/// The paragraph engine's input; Puzil fills it from Zulip HTML.
+pub use acorn_rich::doc::{Block, Inline, Media, MediaKind, MentionKind, Row, Style};
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub header: bool,
-    pub cells: Vec<Vec<Inline>>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum MediaKind {
-    Image,
-    Video,
-    YouTube,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Media {
-    pub kind: MediaKind,
-    /// Where clicking goes (the full upload or the video page).
-    pub href: Option<String>,
-    /// The thumbnail or image source.
-    pub src: Option<String>,
-    pub title: Option<String>,
-    /// From `data-original-dimensions`, so the list can reserve the height up front.
-    pub dims: Option<(u32, u32)>,
-    /// From `data-animated`: Zulip flags animated GIFs/WebPs so clients can load the
-    /// animated thumbnail instead of the still preview.
-    pub animated: bool,
-}
-
-impl Media {
-    /// The URL to load for inline display. For an animated image whose `src` is a Zulip
-    /// still thumbnail (`/user_uploads/thumbnail/…/840x560.webp`), switches to the
-    /// server's animated thumbnail format (or `<stem>-anim.<ext>` if formats aren't known
-    /// yet, or the original upload if the server advertises no animated thumbnail format).
-    pub fn inline_src(&self, animated_format: Option<Option<&str>>) -> Option<String> {
-        let src = self.src.as_deref()?;
-        if !self.animated {
-            return Some(src.to_string());
-        }
-        if src.contains("/user_uploads/thumbnail/")
-            && let Some((prefix, file)) = src.rsplit_once('/')
-        {
-            match animated_format {
-                Some(Some(fmt)) => return Some(format!("{prefix}/{fmt}")),
-                Some(None) => return self.href.clone().or_else(|| Some(src.to_string())),
-                None => {
-                    if !file.contains("-anim.")
-                        && let Some((stem, ext)) = file.rsplit_once('.')
-                    {
-                        return Some(format!("{prefix}/{stem}-anim.{ext}"));
-                    }
+/// The URL to load for inline display. For an animated image whose `src` is a Zulip still
+/// thumbnail (`/user_uploads/thumbnail/…/840x560.webp`), switches to the server's animated
+/// thumbnail format (or `<stem>-anim.<ext>` if formats aren't known yet, or the original
+/// upload if the server advertises no animated thumbnail format).
+pub fn inline_src(m: &Media, animated_format: Option<Option<&str>>) -> Option<String> {
+    let src = m.src.as_deref()?;
+    if !m.animated {
+        return Some(src.to_string());
+    }
+    if src.contains("/user_uploads/thumbnail/")
+        && let Some((prefix, file)) = src.rsplit_once('/')
+    {
+        match animated_format {
+            Some(Some(fmt)) => return Some(format!("{prefix}/{fmt}")),
+            Some(None) => return m.href.clone().or_else(|| Some(src.to_string())),
+            None => {
+                if !file.contains("-anim.")
+                    && let Some((stem, ext)) = file.rsplit_once('.')
+                {
+                    return Some(format!("{prefix}/{stem}-anim.{ext}"));
                 }
             }
         }
-        Some(src.to_string())
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct Style {
-    pub bold: bool,
-    pub italic: bool,
-    pub strike: bool,
-    pub code: bool,
-    pub link: Option<Arc<str>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MentionKind {
-    User,
-    Group,
-    /// `@all`, `@everyone`, `@channel`, `@topic`.
-    Wildcard,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Inline {
-    Text { text: String, style: Style },
-    Break,
-    Mention { text: String, kind: MentionKind, silent: bool, user_id: Option<u64> },
-    /// `#channel` or `#channel > topic`.
-    ChannelLink { text: String, href: String },
-    /// Unicode emoji: the glyph to draw and its Zulip name.
-    Emoji { glyph: String, name: String },
-    /// Realm (custom) emoji.
-    CustomEmoji { name: String, src: String },
-    Math { tex: String, mathml: Option<String> },
-    /// `<time datetime=…>`: a Unix timestamp, and the server's fallback text.
-    Time { ts: Option<i64>, text: String },
-    /// An image placed in running text (`img.inline-image`). Paragraphs split these out
-    /// into [`Block::Media`]; they remain inline only inside headings and table cells.
-    Image(Media),
+    Some(src.to_string())
 }
 
 impl MessageAst {
@@ -207,32 +125,7 @@ impl MessageAst {
 
     /// Every formula in the message: `(tex, mathml, display)`, in document order.
     pub fn math(&self) -> Vec<(&str, Option<&str>, bool)> {
-        fn inl<'a>(v: &'a [Inline], out: &mut Vec<(&'a str, Option<&'a str>, bool)>) {
-            for i in v {
-                if let Inline::Math { tex, mathml } = i {
-                    out.push((tex, mathml.as_deref(), false));
-                }
-            }
-        }
-        fn walk<'a>(bs: &'a [Block], out: &mut Vec<(&'a str, Option<&'a str>, bool)>) {
-            for b in bs {
-                match b {
-                    Block::Math { tex, mathml } => out.push((tex, mathml.as_deref(), true)),
-                    Block::Para(v) | Block::Heading(_, v) => inl(v, out),
-                    Block::Quote(bs) => walk(bs, out),
-                    Block::List { items, .. } => items.iter().for_each(|i| walk(i, out)),
-                    Block::Spoiler { header, body, .. } => {
-                        walk(header, out);
-                        walk(body, out);
-                    }
-                    Block::Table { rows } => rows.iter().flat_map(|r| &r.cells).for_each(|c| inl(c, out)),
-                    Block::Code { .. } | Block::Media(_) | Block::Rule => {}
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(&self.blocks, &mut out);
-        out
+        acorn_rich::doc::math(&self.blocks)
     }
 
     /// Links to uploaded files that aren't shown as images (PDFs, archives, …): `(name, href)`.
@@ -268,95 +161,12 @@ impl MessageAst {
 
     /// Every media block, in document order.
     pub fn media(&self) -> Vec<&Media> {
-        fn walk<'a>(bs: &'a [Block], out: &mut Vec<&'a Media>) {
-            for b in bs {
-                match b {
-                    Block::Media(m) => out.push(m),
-                    Block::Quote(bs) => walk(bs, out),
-                    Block::List { items, .. } => items.iter().for_each(|i| walk(i, out)),
-                    Block::Spoiler { header, body, .. } => {
-                        walk(header, out);
-                        walk(body, out);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(&self.blocks, &mut out);
-        out
+        acorn_rich::doc::media(&self.blocks)
     }
 
     /// Plain text of the whole message, for previews and notifications.
     pub fn plain_text(&self) -> String {
-        let mut out = String::new();
-        for b in &self.blocks {
-            block_text(b, &mut out);
-            if !out.ends_with('\n') {
-                out.push('\n');
-            }
-        }
-        out.trim_end().to_string()
-    }
-}
-
-fn inlines_text(v: &[Inline], out: &mut String) {
-    for i in v {
-        match i {
-            Inline::Text { text, .. } | Inline::Mention { text, .. } | Inline::ChannelLink { text, .. } => out.push_str(text),
-            Inline::Time { text, .. } => out.push_str(text),
-            Inline::Image(m) => out.push_str(m.title.as_deref().unwrap_or("(image)")),
-            Inline::Break => out.push('\n'),
-            Inline::Emoji { glyph, .. } => out.push_str(glyph),
-            Inline::CustomEmoji { name, .. } => {
-                out.push(':');
-                out.push_str(name);
-                out.push(':');
-            }
-            Inline::Math { tex, .. } => {
-                out.push_str("$$");
-                out.push_str(tex);
-                out.push_str("$$");
-            }
-        }
-    }
-}
-
-fn block_text(b: &Block, out: &mut String) {
-    match b {
-        Block::Para(v) | Block::Heading(_, v) => inlines_text(v, out),
-        Block::Quote(bs) => bs.iter().for_each(|b| block_text(b, out)),
-        Block::Code { lines, .. } => {
-            for l in lines {
-                l.iter().for_each(|(_, t)| out.push_str(t));
-                out.push('\n');
-            }
-        }
-        Block::Math { tex, .. } => {
-            out.push_str("$$");
-            out.push_str(tex);
-            out.push_str("$$");
-        }
-        Block::List { items, .. } => {
-            for it in items {
-                it.iter().for_each(|b| block_text(b, out));
-                out.push('\n');
-            }
-        }
-        Block::Table { rows } => {
-            for r in rows {
-                for (i, c) in r.cells.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(" | ");
-                    }
-                    inlines_text(c, out);
-                }
-                out.push('\n');
-            }
-        }
-        Block::Spoiler { header, .. } => header.iter().for_each(|b| block_text(b, out)),
-        Block::Media(m) => out.push_str(m.title.as_deref().unwrap_or("(media)")),
-        Block::Rule => out.push_str("---"),
+        acorn_rich::doc::plain_text(&self.blocks)
     }
 }
 
@@ -568,7 +378,7 @@ impl Parser {
                     text: el.text().collect(),
                     kind,
                     silent: has(&el, "silent"),
-                    user_id: e.attr("data-user-id").and_then(|u| u.parse().ok()),
+                    user: e.attr("data-user-id").filter(|u| *u != "*").map(str::to_string),
                 });
             }
             _ => {}
@@ -793,7 +603,7 @@ mod tests {
             r##"<a href="https://e.com">link</a> <a class="stream-topic" href="#narrow/channel/1-a/topic/b">#a &gt; b</a></p>"##
         ));
         let Block::Para(v) = &a.blocks[0] else { panic!() };
-        assert_eq!(v[0], Inline::Mention { text: "Ada".into(), kind: MentionKind::User, silent: true, user_id: Some(7) });
+        assert_eq!(v[0], Inline::Mention { text: "Ada".into(), kind: MentionKind::User, silent: true, user: Some("7".into()) });
         assert_eq!(v[2], Inline::Emoji { glyph: "🎉".into(), name: "tada".into() });
         assert!(matches!(&v[4], Inline::Math { tex, mathml: Some(m) } if tex == "x^2" && m.starts_with("<math") && m.contains("<mi>x</mi>")));
         assert!(matches!(&v[6], Inline::Text { style, .. } if style.link.as_deref() == Some("https://e.com")));
@@ -887,15 +697,15 @@ mod tests {
         ));
         let Block::Media(anim) = &a.blocks[0] else { panic!() };
         assert!(anim.animated);
-        assert_eq!(anim.inline_src(None).as_deref(), Some("/user_uploads/thumbnail/1/a/cat.gif/840x560-anim.webp"));
+        assert_eq!(inline_src(anim, None).as_deref(), Some("/user_uploads/thumbnail/1/a/cat.gif/840x560-anim.webp"));
         assert_eq!(
-            anim.inline_src(Some(Some("300x200-anim.webp"))).as_deref(),
+            inline_src(anim, Some(Some("300x200-anim.webp"))).as_deref(),
             Some("/user_uploads/thumbnail/1/a/cat.gif/300x200-anim.webp")
         );
-        assert_eq!(anim.inline_src(Some(None)).as_deref(), Some("/user_uploads/1/a/cat.gif"));
+        assert_eq!(inline_src(anim, Some(None)).as_deref(), Some("/user_uploads/1/a/cat.gif"));
 
         let Block::Media(still) = &a.blocks[1] else { panic!() };
         assert!(!still.animated);
-        assert_eq!(still.inline_src(None).as_deref(), Some("/user_uploads/thumbnail/1/b/still.png/840x560.webp"));
+        assert_eq!(inline_src(still, None).as_deref(), Some("/user_uploads/thumbnail/1/b/still.png/840x560.webp"));
     }
 }

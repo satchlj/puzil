@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+acorn-rich.workspace = true
 scraper = "0.29"
 ego-tree = "0.11"
 

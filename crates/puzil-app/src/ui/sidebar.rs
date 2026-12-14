@@ -681,7 +681,7 @@ impl Sidebar {
                     let name = if s.state.realm.name.is_empty() { s.account.realm.clone() } else { s.state.realm.name.clone() };
                     (name, s.account.realm.clone(), s.state.realm.icon_url.clone(), s.state.mentions.len(), s.images.clone())
                 };
-                let icon = images.update(cx, |im, cx| im.realm_icon(&realm, icon_url.as_deref(), cx));
+                let icon = images.update(cx, |im, cx| im.icon(&realm, icon_url.as_deref(), cx));
                 let initials: String =
                     name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
                 let selected = i == active;

@@ -200,7 +200,7 @@ impl Session {
         crate::bench::record("cached_model_ms", t.elapsed().as_secs_f64() * 1000.);
         // Benchmark mode: the cache alone, no queue, no overlay, no server.
         let offline = puzil_zulip::client::is_offline();
-        let images = cx.new(|_| crate::media::Images::new(client.clone(), crate::accounts::data_dir().join("cache/media")));
+        let images = cx.new(|_| crate::media::images(client.clone(), crate::accounts::data_dir().join("cache/media")));
         let overlay = (puzil_overlay::enabled_for(&account.realm) && !offline)
             .then(|| cx.new(|cx| crate::overlay::Overlay::new(client.clone(), account.user_id, cx)));
         let muse = (overlay.is_some() || std::env::var_os("PUZIL_MUSE_TOKEN").is_some())

@@ -992,7 +992,8 @@ impl Render for ChannelSettings {
         let body: Vec<AnyElement> = match self.tab {
             Tab::General => {
                 let t = self.theme.clone();
-                let field = self.desc_spell.wrap(Textarea::new(&self.description).appearance(false), |c: &mut Self| &mut c.desc_spell, &t, window, cx).into_any_element();
+                let field = self.desc_spell.wrap(Textarea::new(&self.description).appearance(false), |c: &mut Self| &mut c.desc_spell, &t, window, cx);
+                let field = acorn_kit::markdown_keys::keys(field, &self.description).into_any_element();
                 self.general(&st, admin, field, window, cx)
             }
             Tab::Permissions => self.permissions(&st, admin, cx),
