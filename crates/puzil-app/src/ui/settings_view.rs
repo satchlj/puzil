@@ -817,7 +817,7 @@ impl SettingsView {
             let on = eff.autocorrect;
             let toggle = self.toggle("autocorrect", on).on_click(cx.listener(move |this, _, _, cx| this.change(move |l| l.autocorrect = Some(!on), cx)));
             let info = self.layer_info("autocorrect", layer.autocorrect.is_some(), if def.autocorrect { "on" } else { "off" }.into(), cx, |l| l.autocorrect = None);
-            out.push(self.row("Correct spelling automatically", Some("Fixes an obvious typo (one letter off) when you finish the word. Backspace right after puts back what you typed. Misspelled words are underlined either way; Ctrl+; jumps to one and lists fixes."), toggle, info).into_any_element());
+            out.push(self.row("Correct spelling automatically", Some("Fixes an obvious typo (one letter off) when you finish the word. Backspace right after puts back what you typed. Misspelled words are underlined either way; Ctrl+; jumps to one and lists fixes, as does right-clicking it."), toggle, info).into_any_element());
         }
         out
     }
@@ -1157,6 +1157,7 @@ impl SettingsView {
             ("⌫", "Delete the selected message (yours)"),
             ("Esc", "Back to the composer"),
             ("Shift+Enter", "New line in a message"),
+            (key!(";"), "Check spelling and suggest fixes"),
         ] {
             out.push(
                 self.row(
