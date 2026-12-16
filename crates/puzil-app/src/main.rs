@@ -207,7 +207,7 @@ impl Render for Root {
                 // Launch work nothing in the first frame needs.
                 menus::install(cx);
                 acorn_app::dock::set_icon(include_bytes!("../../../assets/icon/puzil-512.png"));
-                // The keyboard layout is looked up lazily (vendored gpui-pre-macos): do it
+                // The keyboard layout is looked up lazily (vendored gpui_platform_macos): do it
                 // shortly, in its own turn, rather than on the first keystroke.
                 cx.spawn(async |cx| {
                     cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -312,7 +312,6 @@ fn main() {
             }
         });
     }
-    acorn_app::instance::pump(incoming, tx.clone());
     for u in launch_urls {
         let _ = tx.send(u);
     }
@@ -375,7 +374,8 @@ fn main() {
         // A benchmark always runs at the same size, so runs compare.
         let saved = if bench::active() { None } else { acorn_app::window::saved_bounds() };
         let bounds = saved.unwrap_or_else(|| Bounds::centered(None, size(px(1280.), px(860.)), cx));
-        let (_, root) = gpui_kit::open_window(
+        // The window opens asynchronously; what needs it waits for the task.
+        let opening = gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -393,11 +393,17 @@ fn main() {
                 bench::mark("window_created");
                 cx.new(|cx| Root::new(window, cx))
             },
-        )
-        .expect("window");
-        tracing::debug!("window opened at {:.0?}", since());
-        bench::mark("window_opened");
+        );
         cx.spawn(async move |cx| {
+            let (handle, root) = opening.await.expect("window");
+            tracing::debug!("window opened at {:.0?}", since());
+            cx.update(|cx| {
+                // Later launches (a URL opened, or the launcher clicked again) come to this window.
+                acorn_app::instance::serve(incoming, handle, cx, move |url, _| {
+                    let _ = tx.send(url);
+                });
+                bench::mark("window_opened");
+            });
             while let Some(url) = rx.recv().await {
                 let _ = root.update(cx, |r, cx| r.on_url(url, cx));
             }
