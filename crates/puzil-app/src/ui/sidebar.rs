@@ -3,6 +3,7 @@
 //! A topic named `Parent / Child` sits under `Parent` (Iliad's sub-topic convention). A
 //! parent that has no messages of its own is shown as a plain folder.
 
+use acorn_kit::sidebar;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
@@ -51,21 +52,9 @@ struct Saved {
     #[serde(default)]
     width: Option<f32>,
 }
-const SIDEBAR_W: f32 = 240.;
-const MIN_W: f32 = 200.;
-const MAX_W: f32 = 420.;
-
-/// Dragging the sidebar's right edge (followed by the workspace, which outlives the sidebar
-/// while a drag hides it).
-pub struct Resize;
-/// Let go narrower than this and the sidebar hides.
-const COLLAPSE_BELOW: f32 = 120.;
-struct NoGhost;
-impl Render for NoGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
+/// The sidebar's sizes: its edge drags between them, and let go narrower than `hide_below` it
+/// hides.
+const WIDTHS: sidebar::Widths = sidebar::Widths { default: 240., min: 200., max: 420., hide_below: 120. };
 
 #[derive(Default, Clone, Copy)]
 struct Count {
@@ -177,9 +166,7 @@ pub struct Sidebar {
     collapsed_groups: HashSet<String>,
     /// The server rail; hidden until there's more than one organization to switch between.
     rail_open: bool,
-    width: f32,
-    /// The width when the current edge drag began, to come back to if it hides the sidebar.
-    drag_from: Option<f32>,
+    width: sidebar::SidebarWidth,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -208,27 +195,15 @@ impl Sidebar {
     /// every frame.
     pub fn cached_width(&self) -> Option<f32> {
         let sliding = self.rail_toggled.is_some_and(|t| t.elapsed().as_millis() < 260);
-        (!sliding).then_some(if self.rail_open { 72. + self.width } else { self.width })
+        (!sliding).then_some(if self.rail_open { 72. } else { 0. } + self.width.get())
     }
 
     /// Follows a drag of the right edge to `x` (from the window's left edge). Returns whether
     /// it went far enough past the minimum width that the sidebar should hide.
     pub fn drag_edge_to(&mut self, x: f32, cx: &mut Context<Self>) -> bool {
-        let w = x - if self.rail_open { 72. } else { 0. };
-        let from = *self.drag_from.get_or_insert(self.width);
-        if w < COLLAPSE_BELOW {
-            if self.width != from {
-                self.width = from;
-                cx.notify();
-            }
-            return true;
-        }
-        let to = w.clamp(MIN_W, MAX_W).round();
-        if to != self.width {
-            self.width = to;
-            cx.notify();
-        }
-        false
+        let hide = self.width.drag_to(x - if self.rail_open { 72. } else { 0. });
+        cx.notify();
+        hide
     }
 
     pub fn new(session: Entity<Session>, theme: Rc<Theme>, cx: &mut Context<Self>) -> Self {
@@ -273,8 +248,7 @@ impl Sidebar {
             last_saved: Some(saved.clone()),
             collapsed_groups: saved.collapsed_groups.iter().cloned().collect(),
             rail_open: false,
-            width: saved.width.unwrap_or(SIDEBAR_W).clamp(MIN_W, MAX_W),
-            drag_from: None,
+            width: sidebar::SidebarWidth::new(WIDTHS, saved.width),
             scroll: ScrollHandle::new(),
             _subs: subs,
         }
@@ -307,7 +281,7 @@ impl Sidebar {
             show_all: self.show_all.iter().copied().collect(),
             open_folders: self.open_folders.iter().cloned().collect(),
             collapsed_groups: self.collapsed_groups.iter().cloned().collect(),
-            width: (self.width != SIDEBAR_W).then_some(self.width),
+            width: self.width.saved(),
         };
         now.expanded.sort_unstable();
         now.show_all.sort_unstable();
@@ -844,7 +818,7 @@ impl Render for Sidebar {
         let menu = self.render_menu(cx);
         // Not on every frame of a drag (resizing writes once it's let go).
         if !cx.has_active_drag() {
-            self.drag_from = None;
+            self.width.end_drag();
             self.persist();
         }
         let t = self.theme.clone();
@@ -1306,7 +1280,7 @@ impl Render for Sidebar {
         // Toggling the rail widens or narrows the sidebar over 200ms; the rail stays drawn
         // while it slides out, clipped by the shrinking edge.
         let sliding = self.rail_toggled.is_some_and(|t| t.elapsed().as_millis() < 260);
-        let w = self.width;
+        let w = self.width.get();
         let rail_w = if rail_open { 72. } else { 0. };
         let root = div()
             .relative()
@@ -1383,27 +1357,15 @@ impl Render for Sidebar {
             }
             })
             // The right edge drags to resize; a double-click puts the default width back.
-            .child(
-                div()
-                    .id("sidebar-resize")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(px(5.))
-                    .occlude()
-                    .cursor_col_resize()
-                    .on_drag(Resize, |_, _, _, cx| cx.new(|_| NoGhost))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                            if e.click_count == 2 {
-                                this.width = SIDEBAR_W;
-                                cx.notify();
-                            }
-                        }),
-                    ),
-            );
+            .child(acorn_kit::sidebar::resize_edge("sidebar-resize").on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    if e.click_count == 2 {
+                        this.width.reset();
+                        cx.notify();
+                    }
+                }),
+            ));
         if !sliding {
             return root.into_any_element();
         }

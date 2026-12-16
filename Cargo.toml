@@ -3,12 +3,12 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.14"
+version = "0.1.15"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -41,9 +41,10 @@ codegen-units = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-# GPUI's macOS renderer and platform, and its Linux platform, patched (acorn's vendor/*/ACORN.md).
+# GPUI's core, its macOS renderer and platform, and its Linux platform, patched (acorn's vendor/*/ACORN.md).
 [patch.crates-io]
-gpui-pre = { git = "https://github.com/satchlj/acorn", branch = "main" }
-gpui-pre-apple = { git = "https://github.com/satchlj/acorn", branch = "main" }
-gpui-pre-macos = { git = "https://github.com/satchlj/acorn", branch = "main" }
-gpui-pre-linux = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui_platform_apple = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui_platform_macos = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui_platform_linux = { git = "https://github.com/satchlj/acorn", branch = "main" }
+gpui_renderer_wgpu = { git = "https://github.com/satchlj/acorn", branch = "main" }
