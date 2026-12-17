@@ -1,0 +1,78 @@
+# Builds the macOS app bundle zip for a release on an Apple Silicon runner and attaches it,
+# signed with the certificate in PUZIL_MAC_CERT_P12 (base64-encoded .p12) and
+# PUZIL_MAC_CERT_PASSWORD so acorn-update can verify updates against the running app's
+# designated requirement. Runs when a release is published, or by hand for an existing tag.
+# A push to main builds without signing or uploading, only to refresh the Rust cache: a
+# release's tag can restore caches saved on main, but not ones saved on an earlier tag.
+name: macOS Bundle
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, e.g. v0.1.16
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    if: github.repository == 'satchlj/puzil'
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.TAG || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # Dependencies and the toolchain's registry; saved only from main.
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: macos-15
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build (cache only)
+        if: github.event_name == 'push'
+        run: tools/macos/bundle.sh
+      - name: Build and sign
+        if: github.event_name != 'push'
+        env:
+          CERT_P12_B64: ${{ secrets.PUZIL_MAC_CERT_P12 }}
+          CERT_PASS: ${{ secrets.PUZIL_MAC_CERT_PASSWORD }}
+        run: |
+          if [[ -z "$CERT_P12_B64" ]]; then
+            echo "PUZIL_MAC_CERT_P12 secret is not set; refusing to publish an ad-hoc-signed zip" >&2
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KC_PASS=$(openssl rand -base64 24)
+          P12="$RUNNER_TEMP/cert.p12"
+          trap 'rm -f "$P12"; security delete-keychain "$KEYCHAIN" 2>/dev/null || true' EXIT
+
+          printf '%s' "$CERT_P12_B64" | base64 --decode > "$P12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$P12" -P "$CERT_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          security default-keychain -s "$KEYCHAIN"
+
+          tools/macos/bundle.sh
+
+          if codesign -d -r- dist/Puzil.app 2>&1 | grep -q 'cdhash'; then
+            echo "Puzil.app ended up ad-hoc signed; check that the imported .p12 matches MAC_SIGN_CERT" >&2
+            exit 1
+          fi
+      - name: Attach to the release
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/*.zip --clobber
